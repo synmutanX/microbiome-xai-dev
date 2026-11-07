@@ -39,3 +39,10 @@ Ambiguities resolved overnight, one line each: `- [M#] decision | alternatives c
 - [M3] Uploads and demo data live in a per-session temp work dir that is deleted and recreated on every
   (re-)load; MLRepo downloads go to ~/.cache/mbxai (outside the repo) | writing into the repo tree |
   SPEC: nothing is written into the repo; cache dir outside the repo.
+- [M4] The IBD config ships with `<STUDY_NAME_FROM_studies.tsv>` placeholders (3 cohorts) and a commented-out
+  UC / Crohn's variant subsetting on the `disease` metadata column | inventing plausible study names, running
+  the export | no R/Bioconductor on this machine and AGENTS forbids invented study names; the config header
+  tells the user to fill the names from studies.tsv (listed under "Sofyan must verify").
+- [M4] `mbxai local --scheme auto` resolves single-cohort configs to oof, so the cirrhosis config runs
+  unmodified (SPEC M4 requires exactly that); T2D (2 cohorts) runs lodo. Both verified on downloaded MLRepo
+  data with additivity_max_abs_error 0.0.

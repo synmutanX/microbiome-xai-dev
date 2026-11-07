@@ -26,4 +26,13 @@ One short entry per milestone: what was done, commit hash, quality-gate status.
   subgroups (colour-by, loadings, elbow, re-cluster, ARI), Download (zip + reproducible config.yaml);
   pyproject gains the `app` extra (streamlit, plotly). Gate green: ruff incl. app, 48 tests in 80 s
   (test_app 3 s), safety 65 files; headless `streamlit run` server started, `/_stcore/health` ok, and
-  AppTest verifies start + demo flow + all pages. Commit: (hash appended after commit)
+  AppTest verifies start + demo flow + all pages. Commit: 3038a57
+
+- [M4] `scripts/export_curatedMetagenomicData.R` takes an optional second argument for the case condition
+  (default CRC — current command and output unchanged); `configs/ibd_curatedMetagenomicData.yaml` with
+  `<STUDY_NAME_FROM_studies.tsv>` placeholders and a commented UC/Crohn's variant. Verified on real data:
+  `mbxai local configs/cirrhosis_china.yaml --out results/local_cirrhosis` (single cohort → scheme oof,
+  130 samples, additivity 0.0, top cluster taxa are the known oral-bacteria signature) and
+  `mbxai local configs/t2d_sweden_china.yaml --out results/local_t2d` (lodo, 220 samples, additivity 0.0).
+  R itself unavailable on this machine — script reviewed line by line only. Gate green (ruff, 48 tests in
+  81 s, safety 65 files). Commit: (hash appended after commit)
