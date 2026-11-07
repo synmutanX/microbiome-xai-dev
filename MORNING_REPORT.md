@@ -13,6 +13,7 @@
 | M6 Docs and morning report | done | 5591f0d |
 | M7 Transfer safeguards (fold AUROC, confounding warnings, per-cohort mode, explainer option) | done | 08a57cf |
 | M8 Validation against the paper reproduction | partial (script done, real-data run blocked) | 119b797 |
+| M9 Browser-test fixes (per-panel PCA axes, waterfall zero-count, no usage stats) | done | (pending) |
 
 Every commit went through the full quality gate: `ruff check src tests scripts app`, `pytest -q`
 (67 tests, ~92 s after M7), `python scripts/check_public_safety.py`. No existing test was modified or
@@ -85,6 +86,13 @@ docker build -t mbxai-app . && docker run -p 8501:8501 mbxai-app
     CSV and judge the four metrics against the expected-differences section it writes. Its
     `n_shared_taxa` counts only taxa with nonzero SHAP on at least one compared sample (the paper's own
     convention), so the gap vs the reference's species count is the prevalence filter at work.
+13. **M9 fixed two browser-visible defects** (found with the cirrhosis dataset): the SHAP-PCA panels now
+    have per-panel axis ranges (before, one shared range made every SHAP point collapse into a dot at
+    (0, 0) with labels at abundance-scale positions) and loading arrows start at the data origin with the
+    text pushed 15% past the tip plus a hover marker per loading (arrow tails previously never left the
+    text position). "other N taxa" in waterfalls now counts only the subject's non-zero SHAP taxa.
+    Re-check both in a browser: the cirrhosis SHAP panel should spread out, arrows should radiate from
+    the origin, labels readable (hover any x-marker for the taxon and its loadings).
 
 ## Blocked / known issues
 
@@ -123,6 +131,11 @@ docker build -t mbxai-app . && docker run -p 8501:8501 mbxai-app
   per-cohort PCA+clustering mode (CLI `--per-cohort`, app toggle); `--explainer path_dependent|interventional`
   options added as behaviour-preserving optional kwargs; `recluster_cached` no longer recomputes held-out SHAP
   when only k changes.
+- M9: per-panel axis ranges and per-panel arrow scaling on the PCA page; loading arrows anchored at the
+  data origin with text pushed 15% past the tip + hover markers (both "offset" and "hover-only");
+  "other N taxa" counts only the subject's non-zero SHAP taxa; "Taxa shown" is a display-only control
+  (5–30) that does not re-run held-out SHAP; `.streamlit/config.toml` (headless, no usage stats) also
+  COPYed into the Docker image.
 - M8: paper validation script imports `reproduce_rynazal2023.py` via importlib (never modified); one
   `run_local` call with `explainer="interventional"` and seed 0 (the paper's rf seed); PCA-sign-invariant
   |Spearman| + Procrustes for the score comparison; synthetic stand-in CSV kept in /tmp; the demo data's

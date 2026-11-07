@@ -156,6 +156,7 @@ Rynazal et al. 2023 (accessible local-explanation tooling, applied beyond colore
 pip install -e ".[app]"
 streamlit run app/streamlit_app.py
 ```
+The app runs headless and sends no usage statistics (`.streamlit/config.toml`).
 
 Load the offline simulated demo, the public MLRepo datasets (T2D, cirrhosis) or your own tables; every page
 runs the same leakage-free service layer as the CLI, states the SHAP output space (probability for RF,

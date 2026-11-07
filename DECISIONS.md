@@ -96,3 +96,20 @@ Ambiguities resolved overnight, one line each: `- [M#] decision | alternatives c
 - [M8] The demo note + per-cohort switch button live on the SHAP-PCA page under the confounding warning
   (shown only when the demo data is loaded and the warning fired) | a note on the Data page | the note
   must sit next to the warning it explains, with the action one click away.
+- [M9] Each PCA panel gets its own symmetric axis range (1.1 x its own max |score|) and its own arrow
+  scaling | one shared range | SHAP PC scores are typically ~2 orders of magnitude smaller than
+  log-abundance PC scores; the shared range collapsed the SHAP panel to a dot (browser report on the
+  cirrhosis data).
+- [M9] Loading arrows: tail anchored at the DATA origin via axref/ayref (ax/ay alone are pixel offsets —
+  the previous arrows had zero length), text pushed 15% past the tip, plus one hoverable x-marker per
+  loading with the taxon and its PC1/PC2 loadings | hover-only labels | both offset and hover, so every
+  loading stays readable without label stacking.
+- [M9] "other N taxa" counts only taxa with non-zero SHAP for that subject | count all union taxa | taxa
+  dropped by a fold's prevalence filter contribute exactly 0 and inflating the pooled row misrepresents
+  how many taxa actually drove the prediction; the sum (and additivity) is unchanged either way.
+- [M9] "Taxa shown" (5-30, default 10) is a display-only widget on the Local page, not a run parameter |
+  thread it into run params | top_n is a run_local cache key; a display knob must not recompute held-out
+  SHAP.
+- [M9] `.streamlit/config.toml` (server.headless, browser.gatherUsageStats=false) lives at the repo root
+  and is COPYed into the Docker image (.dockerignore allowlists it) | flags only in the Docker CMD |
+  the no-usage-stats promise should hold for local runs and the container alike.

@@ -15,6 +15,7 @@ WORKDIR /home/app
 COPY --chown=app:app pyproject.toml README.md LICENSE ./
 COPY --chown=app:app src/ src/
 COPY --chown=app:app app/ app/
+COPY --chown=app:app .streamlit/ .streamlit/
 
 RUN pip install ".[app]"
 

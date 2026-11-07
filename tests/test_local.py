@@ -300,18 +300,37 @@ def test_correctly_predicted(rf_lodo):
 
 def test_waterfall_frame(rf_lodo):
     sid = rf_lodo.shap.index[0]
-    n_taxa = rf_lodo.shap.shape[1]
+    n_nonzero = int((rf_lodo.shap.loc[sid] != 0).sum())       # zero-SHAP taxa (dropped by a fold filter) never count
     wf = waterfall_frame(rf_lodo, sid, top_n=10)
     assert list(wf.columns) == ["taxon", "abundance", "shap", "cumulative"]
-    assert len(wf) == min(10, n_taxa) + (1 if n_taxa > 10 else 0)
-    assert wf["taxon"].iloc[-1] == f"other {n_taxa - 10} taxa"
-    order = rf_lodo.shap.loc[sid].abs().sort_values(ascending=False).index
-    assert wf["abundance"].iloc[-1] == pytest.approx(float(rf_lodo.X.loc[sid, order[10:]].sum()))
+    assert len(wf) == min(10, n_nonzero) + (1 if n_nonzero > 10 else 0)
+    if n_nonzero > 10:
+        assert wf["taxon"].iloc[-1] == f"other {n_nonzero - 10} taxa"
+        order = rf_lodo.shap.loc[sid][rf_lodo.shap.loc[sid] != 0].abs().sort_values(ascending=False).index
+        assert wf["abundance"].iloc[-1] == pytest.approx(float(rf_lodo.X.loc[sid, order[10:]].sum()))
     total = float(wf["cumulative"].iloc[-1])
     assert wf.attrs["base_value"] + total == pytest.approx(wf.attrs["output"], abs=1e-6)
     assert total == pytest.approx(float(rf_lodo.shap.loc[sid].sum()))
     assert wf.attrs["sample_id"] == sid and wf.attrs["output_space"] == "probability"
-    big = waterfall_frame(rf_lodo, sid, top_n=n_taxa + 5)
-    assert len(big) == n_taxa and "other" not in big["taxon"].iloc[-1]
+    big = waterfall_frame(rf_lodo, sid, top_n=rf_lodo.shap.shape[1] + 5)
+    assert len(big) == n_nonzero and "other" not in big["taxon"].iloc[-1]
     with pytest.raises(KeyError, match="not part of this LocalResult"):
         waterfall_frame(rf_lodo, "no_such_sample")
+
+
+def test_waterfall_frame_counts_only_nonzero_shap():
+    """Taxa with SHAP exactly 0 are absent from the rows AND from the "other N taxa" count."""
+    shap = pd.DataFrame([[0.5, 0.3, 0.0, 0.0, -0.2]], index=["s1"], columns=list("abcde"))
+    X = pd.DataFrame([[0.10, 0.20, 0.30, 0.05, 0.02]], index=["s1"], columns=list("abcde"))
+    res = LocalResult(shap=shap, base_value=pd.Series([0.25], index=["s1"]),
+                      output=pd.Series([0.85], index=["s1"]), prob=pd.Series([0.85], index=["s1"]),
+                      y=pd.Series([1], index=["s1"]), fold=pd.Series(["A"], index=["s1"]),
+                      cohort=pd.Series(["A"], index=["s1"]), X=X, output_space="probability",
+                      model_name="rf", scheme="lodo")
+    wf = waterfall_frame(res, "s1", top_n=2)
+    assert list(wf["taxon"]) == ["a", "b", "other 1 taxa"]     # c and d (SHAP = 0) never counted
+    assert wf["shap"].tolist() == pytest.approx([0.5, 0.3, -0.2])
+    assert wf["cumulative"].iloc[-1] == pytest.approx(0.6)
+    assert wf.attrs["base_value"] + wf["cumulative"].iloc[-1] == pytest.approx(wf.attrs["output"])
+    all_shown = waterfall_frame(res, "s1", top_n=10)
+    assert list(all_shown["taxon"]) == ["a", "b", "e"] and "other" not in all_shown["taxon"].iloc[-1]

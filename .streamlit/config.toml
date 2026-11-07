@@ -1,0 +1,6 @@
+# Streamlit runtime config (picked up when running `streamlit run app/streamlit_app.py` from the repo root).
+[server]
+headless = true
+
+[browser]
+gatherUsageStats = false

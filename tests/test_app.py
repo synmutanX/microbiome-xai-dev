@@ -7,9 +7,12 @@ be exception-free both with and without data.
 
 from __future__ import annotations
 
+import ast
 import sys
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
 import pytest
 
 pytest.importorskip("streamlit")
@@ -26,6 +29,7 @@ if str(APP_DIR) not in sys.path:
 import common  # noqa: E402
 
 from mbxai import service  # noqa: E402
+from mbxai.local import PCAResult  # noqa: E402
 
 
 def _start() -> AppTest:
@@ -137,3 +141,53 @@ def test_pca_page_transfer_warning(monkeypatch, small_local) -> None:
     assert at.warning, "transfer / confounding warnings must show"
     assert any("held-out AUROC 0.50" in w.value for w in at.warning)
     assert any("strongly associated with cohort" in w.value for w in at.warning)
+
+
+def _load_page_helpers(path: Path) -> dict:
+    """The pure helpers of a page module, loaded by file path without running its UI body.
+
+    Page filenames start with a digit (no plain import) and their module-level body is Streamlit
+    script code (it reads st.session_state and stops without data), so exec only the statements
+    before the first statement that calls into `st` or `common`.
+    """
+    keep = []
+    for node in ast.parse(path.read_text()).body:
+        touches_ui = any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                         and isinstance(n.func.value, ast.Name) and n.func.value.id in ("st", "common")
+                         for n in ast.walk(node))
+        if touches_ui:
+            break
+        keep.append(node)
+    ns: dict = {"__name__": path.stem, "__file__": str(path)}
+    exec(compile(ast.Module(body=keep, type_ignores=[]), str(path), "exec"), ns)
+    return ns
+
+
+def test_pca_pair_figure_axes_are_per_panel() -> None:
+    """Abundance and SHAP panels each get their own axis range — one shared range squashes SHAP to a dot."""
+    helpers = _load_page_helpers(APP_DIR / "pages" / "6_SHAP_PCA_subgroups.py")
+    idx = [f"s{i}" for i in range(20)]
+    abun_scores = pd.DataFrame(np.random.default_rng(0).uniform(-1, 1, (20, 2)), index=idx,
+                               columns=["PC1", "PC2"])
+    shap_scores = abun_scores * 0.01                    # SHAP PC scores are ~100x smaller
+    loadings = pd.DataFrame(np.random.default_rng(1).uniform(-0.5, 0.5, (6, 2)),
+                            index=[f"taxon{i}" for i in range(6)], columns=["PC1", "PC2"])
+    evr = np.array([0.6, 0.3])
+    apca = PCAResult(scores=abun_scores, loadings=loadings, explained_variance_ratio=evr)
+    spca = PCAResult(scores=shap_scores, loadings=loadings, explained_variance_ratio=evr)
+    values = pd.Series(["a", "b"] * 10, index=idx)
+    plan = (None, values, {"a": "#000000", "b": "#111111"}, set())
+    fig = helpers["_pca_pair_figure"](apca, spca, plan, n_arrows=3, colour_by="true label",
+                                      titles=["abundance", "SHAP"])
+
+    lim_abun = 1.1 * float(np.abs(abun_scores.to_numpy()).max())
+    lim_shap = 1.1 * float(np.abs(shap_scores.to_numpy()).max())
+    assert fig.layout.xaxis.range == pytest.approx((-lim_abun, lim_abun))
+    assert fig.layout.xaxis2.range == pytest.approx((-lim_shap, lim_shap))
+    assert fig.layout.yaxis.range == pytest.approx((-lim_abun, lim_abun))
+    assert fig.layout.yaxis2.range == pytest.approx((-lim_shap, lim_shap))
+    assert fig.layout.xaxis2.range != fig.layout.xaxis.range   # the reported bug: one shared range
+    arrows = [a for a in fig.layout.annotations if a.showarrow]
+    assert len(arrows) == 6                                    # n_arrows kept per panel
+    tips = [t for t in fig.data if t.xaxis == "x2" and t.marker.symbol == "x"]
+    assert tips and max(abs(v) for t in tips for v in t.x) <= 0.4 * lim_shap + 1e-12

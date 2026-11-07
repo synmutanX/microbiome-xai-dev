@@ -155,8 +155,10 @@ st.caption(
     "Every subject is explained by a model that did not see it (held-out fold above)."
 )
 
-st.plotly_chart(_waterfall_figure(result, sid), use_container_width=True)
-wf = waterfall_frame(result, sid, top_n=10)
+top_n = st.number_input("Taxa shown", min_value=5, max_value=30, value=10, key="loc_top_n",
+                        help="Top contributing taxa in the waterfall (others pooled into one row)")
+st.plotly_chart(_waterfall_figure(result, sid, top_n=int(top_n)), use_container_width=True)
+wf = waterfall_frame(result, sid, top_n=int(top_n))
 tbl = wf.copy().rename(columns={"abundance": "abundance [%]"})
 tbl["abundance [%]"] = (tbl["abundance [%]"] * 100).round(4)
 st.dataframe(tbl[["taxon", "abundance [%]", "shap", "cumulative"]], use_container_width=True)
@@ -168,8 +170,8 @@ other = st.selectbox("Compare with… (optional)", [None] + ids, index=0, key="l
 if other is not None:
     left, right = st.columns(2)
     with left:
-        st.plotly_chart(_waterfall_figure(result, sid), use_container_width=True)
+        st.plotly_chart(_waterfall_figure(result, sid, top_n=int(top_n)), use_container_width=True)
         st.caption(f"predicted probability {float(result.prob.loc[sid]):.3f}")
     with right:
-        st.plotly_chart(_waterfall_figure(result, str(other)), use_container_width=True)
+        st.plotly_chart(_waterfall_figure(result, str(other), top_n=int(top_n)), use_container_width=True)
         st.caption(f"predicted probability {float(result.prob.loc[other]):.3f}")

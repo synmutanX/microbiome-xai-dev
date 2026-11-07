@@ -40,7 +40,7 @@ def _short_taxon(name: str) -> str:
 
 
 def _axis_limit(*matrices: pd.DataFrame) -> float:
-    """Symmetric axis limit covering both PCAs, so the two panels (and their arrows) are comparable."""
+    """Symmetric axis limit for one PCA panel: 1.1x the largest absolute score (arrow tips stay inside)."""
     span = max(float(np.abs(m.to_numpy()).max()) for m in matrices)
     return 1.1 * span if span > 0 else 1.0
 
@@ -120,7 +120,8 @@ def _add_points(fig: go.Figure, col: int, pcr: PCAResult, continuous: pd.Series 
 
 
 def _add_arrows(fig: go.Figure, col: int, pcr: PCAResult, n_arrows: int, lim: float) -> None:
-    """Arrows from the origin to the top-N loadings (|PC1| + |PC2|), scaled into the panel."""
+    """Arrows from the origin to the top-N loadings (|PC1| + |PC2|), scaled into the panel, plus a
+    hoverable tip marker per loading and its label pushed radially outward."""
     if n_arrows <= 0:
         return
     load = pcr.loadings.iloc[:, :2]
@@ -129,9 +130,19 @@ def _add_arrows(fig: go.Figure, col: int, pcr: PCAResult, n_arrows: int, lim: fl
         return
     scale = 0.4 * lim / span
     xref, yref = ("x", "y") if col == 1 else ("x2", "y2")
-    top = load.assign(rank=load.iloc[:, 0].abs() + load.iloc[:, 1].abs()).sort_values("rank", ascending=False)
-    for name, row in top.head(n_arrows).iterrows():
-        fig.add_annotation(x=float(row.iloc[0]) * scale, y=float(row.iloc[1]) * scale, ax=0, ay=0,
+    top = (load.assign(rank=load.iloc[:, 0].abs() + load.iloc[:, 1].abs())
+           .sort_values("rank", ascending=False).head(n_arrows))
+    fig.add_trace(go.Scatter(
+        x=top.iloc[:, 0] * scale, y=top.iloc[:, 1] * scale, mode="markers", showlegend=False,
+        hoverinfo="text",
+        text=[f"{_short_taxon(name)} (PC1 {row.iloc[0]:+.2f}, PC2 {row.iloc[1]:+.2f})"
+              for name, row in top.iterrows()],
+        marker={"size": 7, "symbol": "x", "color": INK, "opacity": 0.6}), row=1, col=col)
+    for name, row in top.iterrows():
+        tip_x, tip_y = float(row.iloc[0]) * scale, float(row.iloc[1]) * scale
+        # tail at the DATA origin (axref/ayref make ax/ay data coords, not pixel offsets); the text is
+        # pushed 15% beyond the tip so neighbouring labels separate instead of stacking on the tips
+        fig.add_annotation(x=1.15 * tip_x, y=1.15 * tip_y, ax=0, ay=0, axref=xref, ayref=yref,
                            xref=xref, yref=yref, showarrow=True, arrowhead=2, arrowcolor=INK,
                            text=_short_taxon(name), font={"size": 9})
 
@@ -165,21 +176,24 @@ def _cluster_figure(scores: pd.DataFrame, clusters: pd.Series, k: int, lim: floa
     return fig
 
 
-def _pca_pair_figure(apca: PCAResult, spca: PCAResult, plan: ColourPlan, n_arrows: int, lim: float,
+def _pca_pair_figure(apca: PCAResult, spca: PCAResult, plan: ColourPlan, n_arrows: int,
                      colour_by: str, titles: list[str]) -> go.Figure:
-    """The side-by-side abundance/SHAP PCA figure: shared axis limits, coloured points, loading arrows."""
+    """The side-by-side abundance/SHAP PCA figure: per-panel axis limits, coloured points, loading arrows."""
     continuous, values, colour_of, legend_names = plan
+    lim_abun, lim_shap = _axis_limit(apca.scores), _axis_limit(spca.scores)
     fig = make_subplots(rows=1, cols=2, subplot_titles=titles)
     _add_points(fig, 1, apca, continuous, values, colour_of, legend_names, show_legend=True)
     _add_points(fig, 2, spca, continuous, values, colour_of, legend_names, show_legend=False)
-    fig.update_xaxes(range=[-lim, lim])
-    fig.update_yaxes(range=[-lim, lim])
+    fig.update_xaxes(range=[-lim_abun, lim_abun], row=1, col=1)
+    fig.update_yaxes(range=[-lim_abun, lim_abun], row=1, col=1)
+    fig.update_xaxes(range=[-lim_shap, lim_shap], row=1, col=2)
+    fig.update_yaxes(range=[-lim_shap, lim_shap], row=1, col=2)
     fig.update_xaxes(title_text=f"PC1 ({apca.explained_variance_ratio[0]:.0%})", row=1, col=1)
     fig.update_yaxes(title_text=f"PC2 ({apca.explained_variance_ratio[1]:.0%})", row=1, col=1)
     fig.update_xaxes(title_text=f"PC1 ({spca.explained_variance_ratio[0]:.0%})", row=1, col=2)
     fig.update_yaxes(title_text=f"PC2 ({spca.explained_variance_ratio[1]:.0%})", row=1, col=2)
-    _add_arrows(fig, 1, apca, n_arrows, lim)
-    _add_arrows(fig, 2, spca, n_arrows, lim)
+    _add_arrows(fig, 1, apca, n_arrows, lim_abun)
+    _add_arrows(fig, 2, spca, n_arrows, lim_shap)
     fig.update_layout(height=470, legend={"title": {"text": colour_by}})
     return fig
 
@@ -259,15 +273,15 @@ if per_cohort_mode:
             shown = rc_state["runs"][name] if fresh else crun
             clusters = shown["clusters"]
             c_spca, c_apca = crun["shap_pca"], crun["abundance_pca"]
-            lim = _axis_limit(c_apca.scores, c_spca.scores)
+            lim_shap = _axis_limit(c_spca.scores)
             plan = _colour_mode(colour_by, result, cohorts, meta, meta_cols, clusters, c_spca.scores.index)
-            fig = _pca_pair_figure(c_apca, c_spca, plan, int(n_arrows), lim, colour_by,
+            fig = _pca_pair_figure(c_apca, c_spca, plan, int(n_arrows), colour_by,
                                    [f"PCA of abundance (log10) — {name}", f"PCA of SHAP values — {name}"])
             st.plotly_chart(fig, use_container_width=True)
             st.plotly_chart(_elbow_figure(crun["elbow"]), use_container_width=True)
             st.caption("pick k at the elbow of the inertia curve; silhouette near 1 = well-separated clusters")
             k_used = int(rc_state["k"]) if fresh else int(run["params"]["k"])
-            st.plotly_chart(_cluster_figure(c_spca.scores, clusters, k_used, lim), use_container_width=True)
+            st.plotly_chart(_cluster_figure(c_spca.scores, clusters, k_used, lim_shap), use_container_width=True)
             st.dataframe(shown["cluster_summary"])
             st.markdown(_stability_text(shown["cluster_stability"]))
             st.caption("Bootstrap re-clusterings check how reproducible the case subgroups are.")
@@ -289,9 +303,9 @@ else:
     st.header("Side-by-side PCA")
     colour_by = st.selectbox("Colour by", options, key="pca_colour")
     n_arrows = st.number_input("Loading arrows per panel", min_value=0, max_value=20, value=5, key="pca_arrows")
-    lim = _axis_limit(apca.scores, spca.scores)
+    lim_shap = _axis_limit(spca.scores)
     plan = _colour_mode(colour_by, result, cohorts, meta, meta_cols, clusters, spca.scores.index)
-    st.plotly_chart(_pca_pair_figure(apca, spca, plan, int(n_arrows), lim, colour_by,
+    st.plotly_chart(_pca_pair_figure(apca, spca, plan, int(n_arrows), colour_by,
                                      ["PCA of abundance (log10)", "PCA of SHAP values"]),
                     use_container_width=True)
 
@@ -316,7 +330,7 @@ else:
         st.rerun()
 
     if fresh:
-        st.plotly_chart(_cluster_figure(spca.scores, rc_state["clusters"], int(rc_state["k"]), lim),
+        st.plotly_chart(_cluster_figure(spca.scores, rc_state["clusters"], int(rc_state["k"]), lim_shap),
                         use_container_width=True)
         st.dataframe(rc_state["cluster_summary"])
         st.markdown(_stability_text(rc_state["cluster_stability"]))

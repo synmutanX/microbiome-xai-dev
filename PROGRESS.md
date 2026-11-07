@@ -77,3 +77,14 @@ One short entry per milestone: what was done, commit hash, quality-gate status.
   is intentional, with a one-click "Switch to per-cohort mode" button (AppTest-verified: click flips
   the toggle and renders 3 per-cohort tabs). Gate green: ruff clean, 67 tests in 107 s, safety 66
   files. Commit: 119b797
+
+- [M9] Browser-test fixes: SHAP-PCA page now gives the abundance and SHAP panels their own axis ranges
+  and scales loading arrows per panel (arrows anchored at the data origin, labels pushed 15% past the
+  tip, one hoverable x-marker per loading) — the shared range previously collapsed all SHAP points into
+  one dot; `waterfall_frame` counts only the subject's non-zero SHAP taxa in "other N taxa" (fold-filter
+  taxa have SHAP exactly 0) with additivity kept; "Taxa shown" control (5–30, default 10) on the Local
+  page, display-only (no re-run); `.streamlit/config.toml` (headless, gatherUsageStats=false) + README
+  line + Docker COPY/.dockerignore entry — server log confirms the usage-statistics banner is gone.
+  Tests: new axis-range test (SHAP panel range = SHAP score range, 100x different from abundance) +
+  zero-count waterfall unit test; waterfall integration test updated. Gate green: ruff clean, 69 tests
+  in 93 s, safety 67 files. Commit: (hash after commit)

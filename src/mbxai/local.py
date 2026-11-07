@@ -420,14 +420,16 @@ def describe_clusters(result: LocalResult, clusters: pd.Series, top_n: int = 10,
 def waterfall_frame(result: LocalResult, sample_id: str, top_n: int = 10) -> pd.DataFrame:
     """Per-taxa breakdown for one subject: the top taxa by |SHAP| plus one pooled "other N taxa" row.
 
-    Top taxa are picked by absolute SHAP so the pooled row does not mix directions; it keeps
-    base_value + cumulative equal to the subject's model output. df.attrs carries sample_id,
-    base_value, output and output_space for the plot layer.
+    Top taxa are picked by absolute SHAP so the pooled row does not mix directions; taxa a fold's
+    prevalence filter dropped carry SHAP exactly 0 and are NEVER counted or pooled ("other N taxa"
+    counts only this subject's non-zero contributors) — they add 0 to the sum, so base_value +
+    cumulative still equals the subject's model output. df.attrs carries sample_id, base_value,
+    output and output_space for the plot layer.
     """
     if sample_id not in result.shap.index:
         raise KeyError(f"sample '{sample_id}' is not part of this LocalResult")
     shap_row = result.shap.loc[sample_id]
-    order = shap_row.abs().sort_values(ascending=False).index
+    order = shap_row[shap_row != 0].abs().sort_values(ascending=False).index
     abundance = result.X.loc[sample_id]
     if len(order) > top_n:
         head, tail = order[:top_n], order[top_n:]
