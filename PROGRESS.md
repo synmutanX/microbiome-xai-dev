@@ -35,4 +35,13 @@ One short entry per milestone: what was done, commit hash, quality-gate status.
   130 samples, additivity 0.0, top cluster taxa are the known oral-bacteria signature) and
   `mbxai local configs/t2d_sweden_china.yaml --out results/local_t2d` (lodo, 220 samples, additivity 0.0).
   R itself unavailable on this machine — script reviewed line by line only. Gate green (ruff, 48 tests in
-  81 s, safety 65 files). Commit: (hash appended after commit)
+  81 s, safety 65 files). Commit: 3339af3
+
+- [M5] `Dockerfile` (python:3.12-slim, `pip install ".[app]"`, non-root user, EXPOSE 8501, urllib healthcheck
+  on /_stcore/health, `streamlit run app/streamlit_app.py --server.address=0.0.0.0`), `.dockerignore`
+  (allowlist: pyproject/README/LICENSE/src/app/configs), `.github/workflows/ci.yml`: checks job installs
+  `.[dev,app]` and lints `app`, new build-only `docker` job (no push, no login), `real-data` untouched.
+  Docker absent on this machine: image assembled with Apptainer (pull python:3.12-slim → sandbox →
+  fakeroot RUN steps → `apptainer build --fakeroot mbxai-app.sif sandbox/`, 277 MB) — the in-image
+  `streamlit run` served `/_stcore/health` = ok and `import mbxai` works; the SIF lives in /tmp (never
+  committed). Gate green (ruff incl. app, 48 tests in 81 s, safety 65 files). Commit: (hash after commit)

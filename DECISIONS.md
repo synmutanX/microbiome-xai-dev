@@ -46,3 +46,10 @@ Ambiguities resolved overnight, one line each: `- [M#] decision | alternatives c
 - [M4] `mbxai local --scheme auto` resolves single-cohort configs to oof, so the cirrhosis config runs
   unmodified (SPEC M4 requires exactly that); T2D (2 cohorts) runs lodo. Both verified on downloaded MLRepo
   data with additivity_max_abs_error 0.0.
+- [M5] Local image verification via Apptainer (pull → sandbox → `fakeroot` RUN steps →
+  `apptainer build --fakeroot`) instead of `docker build` | skipping the local build entirely |
+  docker is not installed; the SPEC waives the local build but the apptainer mirror (per the
+  apptainer-build-without-docker recipe) proves the Dockerfile steps end to end, including an in-image
+  `streamlit run` whose health endpoint answers. Note: the sandbox needed `mkdir -p /repo` before the
+  bind (no overlay) and the final SIF needed `--fakeroot` (subuid-owned chown files are unreadable
+  otherwise); the SIF stays in /tmp, nothing large enters the repo.
