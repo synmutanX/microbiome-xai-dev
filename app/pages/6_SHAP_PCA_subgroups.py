@@ -229,6 +229,12 @@ elif local["cluster_confounding"] is not None:
     conf = local["cluster_confounding"]
     if conf["confounded"]:
         st.warning("Cluster membership is strongly associated with cohort — " + conf["reason"])
+        if (st.session_state.get("data_source") or {}).get("kind") == "demo":
+            st.info("Expected on the demo data: the simulated cohorts have strong baseline differences, "
+                    "so pooled SHAP-PCA separates cohorts — not a bug. Per-cohort mode shows subgroups "
+                    "within each cohort.")
+            st.button("Switch to per-cohort mode", key="demo_per_cohort",
+                      on_click=lambda: st.session_state.update({"pca_per_cohort": True}))
     st.dataframe(conf["crosstab"], use_container_width=True)
     st.caption("cluster x cohort composition")
 

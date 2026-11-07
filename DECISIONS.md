@@ -77,3 +77,22 @@ Ambiguities resolved overnight, one line each: `- [M#] decision | alternatives c
 - [M7] In per-cohort zip mode the reproduced command keeps the run's original k (a per-cohort re-cluster is
   UI state, not part of that zip) and the zip writes `elbow_{cohort}.tsv` per cohort | pooled elbow only |
   the pooled `elbow` key does not exist in per-cohort runs; the zip must build in both modes.
+- [M8] The reference pipeline is imported via importlib from scripts/reproduce_rynazal2023.py (never
+  modified, its main() stays guarded) | copy/duplicate its functions into the new script | SPEC asks to
+  import them; a single source of truth for the paper's exact settings.
+- [M8] Real-data comparison could not run: ../shapmat_tutorial/data/curatedCRC.csv does not exist on this
+  machine (no shapmat_tutorial anywhere under ~/project; no results/rynazal2023 either) | proceeding with
+  fabricated numbers; silently skipping the milestone | the script is shipped complete and validated
+  mechanically on a synthetic stand-in CSV kept in /tmp (never in the repo); the real run is one command
+  once the CSV is placed — recorded under Blocked in MORNING_REPORT.md.
+- [M8] mbxai side uses seed 0 (the paper's rf random_state) but make_model's other defaults (500 trees,
+  balanced_subsample, log transform, in-fold prevalence filter) | matching the paper's 100 unweighted
+  trees on raw abundances | M8 validates the PORT as it ships; the expected differences are documented in
+  the generated markdown instead of erased by matching hyperparameters.
+- [M8] n_shared_taxa counts only taxa with nonzero SHAP on at least one compared sample (the paper's own
+  all-zero convention) | raw column intersection | the port always carries the union feature space with
+  exact-0 columns, so a raw intersection would trivially equal the reference list and hide the prevalence
+  filter's effect.
+- [M8] The demo note + per-cohort switch button live on the SHAP-PCA page under the confounding warning
+  (shown only when the demo data is loaded and the warning fired) | a note on the Data page | the note
+  must sit next to the warning it explains, with the action one click away.

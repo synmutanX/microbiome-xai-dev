@@ -12,6 +12,7 @@
 | M5 Packaging and CI (Dockerfile, .dockerignore, ci.yml) | done | b03297b |
 | M6 Docs and morning report | done | 5591f0d |
 | M7 Transfer safeguards (fold AUROC, confounding warnings, per-cohort mode, explainer option) | done | 08a57cf |
+| M8 Validation against the paper reproduction | partial (script done, real-data run blocked) | (pending) |
 
 Every commit went through the full quality gate: `ruff check src tests scripts app`, `pytest -q`
 (67 tests, ~92 s after M7), `python scripts/check_public_safety.py`. No existing test was modified or
@@ -30,6 +31,7 @@ mbxai fetch-mlrepo --out data/mlrepo
 mbxai local configs/cirrhosis_china.yaml --out results/local_cirrhosis   # single cohort -> oof
 mbxai local configs/t2d_sweden_china.yaml --out results/local_t2d        # two cohorts -> lodo
 mbxai local configs/t2d_sweden_china.yaml --out results/local_t2d_pc --per-cohort   # M7: PCA per cohort
+python scripts/compare_with_rynazal2023.py   # M8: needs ../shapmat_tutorial/data/curatedCRC.csv (see Blocked)
 mbxai local configs/cirrhosis_china.yaml --out results/local_cirrhosis_int --explainer interventional  # M7
 
 # web app: pick "Load demo data" on the Data page (offline), then Local explanation -> Run
@@ -60,8 +62,12 @@ docker build -t mbxai-app . && docker run -p 8501:8501 mbxai-app
    simulated, cirrhosis and T2D data all reported `additivity_max_abs_error` 0.0.
 8. The CLI waterfall "example" subject is chosen deterministically: the highest-probability correctly
    predicted case subject (fallback: highest-probability case).
-9. On the T2D LODO run, bootstrap cluster stability came out ARI = 1.0 (mean over 50 re-clusterings) —
-   plausible for well-separated groups, but worth a look.
+9. **T2D LODO: the k = 4 clusters were a pure cohort artefact, not disease subgroups** — cluster 1 was all
+   65 China cases and clusters 2–4 all Sweden (Cramér's V 1.00, purity 100%), on a model whose held-out
+   AUROC was 0.49. The bootstrap ARI of 1.0 (noted before M7 existed) was a symptom of that perfect
+   separation, not evidence of stable subgroups. The M7 warnings now catch this automatically
+   (`mbxai local configs/t2d_sweden_china.yaml` prints both warnings plus the crosstab), and per-cohort
+   mode is the honest way to look for subgroups in that data.
 10. **M7 thresholds were taken from your instruction**: warn at held-out AUROC < 0.65 (pooled OR any fold),
     confounding at Cramér's V > 0.5 or any cluster > 90% from one cohort. All are function parameters
     (`transferability`, `cluster_cohort_association`) if you want different cutoffs. Demonstrated live:
@@ -73,12 +79,26 @@ docker build -t mbxai-app . && docker run -p 8501:8501 mbxai-app
 11. M7 "interventional" = the paper's setting: TreeSHAP with an Independent masker over the explained
     held-out set (transformed space), `max_samples=len`. Additivity error stays ≤ ~1e-8 (reported 0.0 after
     rounding). The L1-logistic keeps its LinearExplainer in both modes (background-based by construction).
+12. **M8 comparison numbers are pending your data**: the script was validated on a synthetic stand-in
+    (importance Spearman 0.71–0.81, PC1 |ρ| 0.90–0.97, Procrustes disparity ≤ 0.07, ARI 0.0–0.82 across five
+    synthetic studies) — those numbers say the machinery works, nothing about the paper. Run it on the real
+    CSV and judge the four metrics against the expected-differences section it writes. Its
+    `n_shared_taxa` counts only taxa with nonzero SHAP on at least one compared sample (the paper's own
+    convention), so the gap vs the reference's species count is the prevalence filter at work.
 
 ## Blocked / known issues
 
 - **docker is not installed on this machine**, so `docker build` could not run. The new CI `docker` job
   builds the image on GitHub once the branch is pushed. Locally the image was assembled with **Apptainer**
   (pull `python:3.12-slim` → sandbox → fakeroot `RUN` steps → SIF) — see PROGRESS.md M5 for the outcome.
+- **M8 real-data comparison blocked: `../shapmat_tutorial/data/curatedCRC.csv` is not on this machine**
+  (no `shapmat_tutorial/` directory anywhere under ~/project; `results/rynazal2023` also absent, so the
+  earlier reproduction ran elsewhere). `scripts/compare_with_rynazal2023.py` is complete and was validated
+  mechanically on a synthetic stand-in CSV in /tmp (never inside the repo): 5 studies, deterministic,
+  all 7 outputs written, missing-data path exits 2 with instructions. The moment the CSV is placed at the
+  default path, `python scripts/compare_with_rynazal2023.py` produces the real numbers
+  (per-study AUROC both pipelines, mean-|SHAP| Spearman, PC1/PC2 + Procrustes agreement, k=4 ARI,
+  M7 warnings, expected-differences markdown).
 - streamlit 1.67 shows a deprecation warning for `use_container_width=True`; the `app` extra's floor is
   `streamlit>=1.40`, which predates the replacement argument. Cosmetic; revisit at the next bump.
 - `elbow_silhouette` raises if there are fewer correctly-predicted case subjects than the largest k
@@ -103,9 +123,15 @@ docker build -t mbxai-app . && docker run -p 8501:8501 mbxai-app
   per-cohort PCA+clustering mode (CLI `--per-cohort`, app toggle); `--explainer path_dependent|interventional`
   options added as behaviour-preserving optional kwargs; `recluster_cached` no longer recomputes held-out SHAP
   when only k changes.
+- M8: paper validation script imports `reproduce_rynazal2023.py` via importlib (never modified); one
+  `run_local` call with `explainer="interventional"` and seed 0 (the paper's rf seed); PCA-sign-invariant
+  |Spearman| + Procrustes for the score comparison; synthetic stand-in CSV kept in /tmp; the demo data's
+  confounding warning now carries an intentional-demo note with a one-click switch to per-cohort mode.
 
 ## Suggested next steps
 
+0. Place `curatedCRC.csv` at `../shapmat_tutorial/data/curatedCRC.csv` and run
+   `python scripts/compare_with_rynazal2023.py` — the M8 validation numbers (see item 12).
 1. Fill the IBD study names, run the two R export commands, and re-run
    `mbxai local configs/ibd_curatedMetagenomicData.yaml --out results/local_ibd`.
 2. Add `docs/images/webapp_local.png` (screenshot of the Local explanation page).

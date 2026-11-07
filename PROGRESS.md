@@ -65,3 +65,15 @@ One short entry per milestone: what was done, commit hash, quality-gate status.
   min fold 0.48; Cramér's V 1.00, cluster 1 = 100% China) + crosstab; cirrhosis stays warning-free;
   per-cohort and interventional runs on cirrhosis/simulated produce all files with additivity 0.0.
   Commit: 08a57cf
+
+- [M8] Paper-validation script `scripts/compare_with_rynazal2023.py`: loads curatedCRC.csv via the
+  reference module's own loader (importlib, file untouched), builds one Cohort per study, runs
+  `run_local` (lodo, rf, interventional, seed 0) and the paper pipeline per study; reports per-study
+  AUROC both sides, mean-|SHAP| Spearman, PC1/PC2 sign-invariant Spearman + Procrustes disparity,
+  k=4 ARI and the M7 warnings into `results/compare_rynazal2023/` (7 files incl. an
+  expected-differences markdown). The real CSV is ABSENT on this machine — validated mechanically on a
+  synthetic stand-in in /tmp (deterministic, all outputs, missing-data path exits 2 with instructions);
+  blocked entry written in MORNING_REPORT.md. App: the demo data's confounding warning now explains it
+  is intentional, with a one-click "Switch to per-cohort mode" button (AppTest-verified: click flips
+  the toggle and renders 3 per-cohort tabs). Gate green: ruff clean, 67 tests in 107 s, safety 66
+  files. Commit: (hash after commit)
