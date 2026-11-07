@@ -10,7 +10,7 @@
 | M3 Streamlit app | done | 3038a57 |
 | M4 Other diseases (R export, IBD config, cirrhosis/T2D smoke) | done | 3339af3 |
 | M5 Packaging and CI (Dockerfile, .dockerignore, ci.yml) | done | b03297b |
-| M6 Docs and morning report | done | (final commit of the night) |
+| M6 Docs and morning report | done | 5591f0d |
 
 Every commit went through the full quality gate: `ruff check src tests scripts app`, `pytest -q`
 (48 tests, ~81 s at the end), `python scripts/check_public_safety.py`. No existing test was modified or

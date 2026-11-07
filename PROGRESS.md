@@ -51,4 +51,4 @@ One short entry per milestone: what was done, commit hash, quality-gate status.
   AI-assisted-coding authorship note, the research-use disclaimer); MORNING_REPORT.md finished.
   Final gate green on the full acceptance sequence: `uv pip install -e ".[dev,app]"`, ruff
   (src/tests/scripts/app), pytest 48 passed, public safety, `mbxai simulate && mbxai local
-  configs/simulated.yaml`, streamlit server health ok. Commit: (hash after commit)
+  configs/simulated.yaml`, streamlit server health ok. Commit: 5591f0d
