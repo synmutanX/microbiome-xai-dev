@@ -64,4 +64,4 @@ One short entry per milestone: what was done, commit hash, quality-gate status.
   67 tests in 92 s, safety 65 files. Verified on real data: T2D LODO prints both warnings (AUROC 0.49 /
   min fold 0.48; Cramér's V 1.00, cluster 1 = 100% China) + crosstab; cirrhosis stays warning-free;
   per-cohort and interventional runs on cirrhosis/simulated produce all files with additivity 0.0.
-  Commit: (hash after commit)
+  Commit: 08a57cf
