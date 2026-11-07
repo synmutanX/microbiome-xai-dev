@@ -28,3 +28,14 @@ Ambiguities resolved overnight, one line each: `- [M#] decision | alternatives c
   make_model kwargs (min_prevalence, transform, n_jobs) | changing `make_model` or `within_cohort_cv`
   to accept classifier hyper-parameters | public signatures must not change; the app's tree-count
   control targets the expensive SHAP runs, and SPEC's validation page exposes only model/repeats/prevalence.
+- [M3] Cached app runners are keyed on a data-only fingerprint (hash of X, y and sample ids) + parameters,
+  with cohorts kept in a module-level store | letting st.cache_data hash Cohort objects directly | streamlit
+  cannot reliably hash custom dataclasses; the SPEC asks for "keyed on data hash + parameters".
+- [M3] App default RF n_estimators = 300 (widget range 50–1000); CLI default stays 500 | 500 in the app too |
+  SPEC asks for 300 in the app with the CLI default unchanged; lower values keep the demo fast.
+- [M3] `use_container_width=True` retained although streamlit 1.67 deprecates it | switching to
+  `width="stretch"` | the declared floor is streamlit>=1.40, which predates the new argument; revisit on the
+  next streamlit bump (noted for the morning report).
+- [M3] Uploads and demo data live in a per-session temp work dir that is deleted and recreated on every
+  (re-)load; MLRepo downloads go to ~/.cache/mbxai (outside the repo) | writing into the repo tree |
+  SPEC: nothing is written into the repo; cache dir outside the repo.

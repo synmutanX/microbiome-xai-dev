@@ -17,4 +17,13 @@ One short entry per milestone: what was done, commit hash, quality-gate status.
   additivity guardrail); `mbxai local` subcommand writing 9 outputs; `report.plot_pca_pair` +
   `report.plot_waterfall`; 11 tests in `tests/test_service.py`. Gate green (ruff, 45 tests in 78 s,
   safety) and acceptance smoke: `mbxai local configs/simulated.yaml --out results/local_sim` → all files,
-  lodo, probability space, additivity_max_abs_error 0.0. Commit: (hash appended after commit)
+  lodo, probability space, additivity_max_abs_error 0.0. Commit: 7baf63a
+
+- [M3] Streamlit app: `app/streamlit_app.py` + 7 pages (`app/pages/`) + `app/common.py` (fingerprint-keyed
+  `st.cache_data` runners, session-state contract); Data page with offline demo / MLRepo download into
+  ~/.cache/mbxai / curatedMetagenomicData loader / upload flow with per-session temp dir; Validation,
+  Global explanation, Local explanation (plotly waterfall, subject filters, side-by-side), SHAP-PCA &
+  subgroups (colour-by, loadings, elbow, re-cluster, ARI), Download (zip + reproducible config.yaml);
+  pyproject gains the `app` extra (streamlit, plotly). Gate green: ruff incl. app, 48 tests in 80 s
+  (test_app 3 s), safety 65 files; headless `streamlit run` server started, `/_stcore/health` ok, and
+  AppTest verifies start + demo flow + all pages. Commit: (hash appended after commit)
