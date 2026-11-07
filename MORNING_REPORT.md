@@ -12,7 +12,7 @@
 | M5 Packaging and CI (Dockerfile, .dockerignore, ci.yml) | done | b03297b |
 | M6 Docs and morning report | done | 5591f0d |
 | M7 Transfer safeguards (fold AUROC, confounding warnings, per-cohort mode, explainer option) | done | 08a57cf |
-| M8 Validation against the paper reproduction | partial (script done, real-data run blocked) | (pending) |
+| M8 Validation against the paper reproduction | partial (script done, real-data run blocked) | 119b797 |
 
 Every commit went through the full quality gate: `ruff check src tests scripts app`, `pytest -q`
 (67 tests, ~92 s after M7), `python scripts/check_public_safety.py`. No existing test was modified or

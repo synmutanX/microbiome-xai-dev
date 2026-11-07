@@ -76,4 +76,4 @@ One short entry per milestone: what was done, commit hash, quality-gate status.
   blocked entry written in MORNING_REPORT.md. App: the demo data's confounding warning now explains it
   is intentional, with a one-click "Switch to per-cohort mode" button (AppTest-verified: click flips
   the toggle and renders 3 per-cohort tabs). Gate green: ruff clean, 67 tests in 107 s, safety 66
-  files. Commit: (hash after commit)
+  files. Commit: 119b797
