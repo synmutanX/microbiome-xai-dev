@@ -165,6 +165,32 @@ def _cluster_figure(scores: pd.DataFrame, clusters: pd.Series, k: int, lim: floa
     return fig
 
 
+def _pca_pair_figure(apca: PCAResult, spca: PCAResult, plan: ColourPlan, n_arrows: int, lim: float,
+                     colour_by: str, titles: list[str]) -> go.Figure:
+    """The side-by-side abundance/SHAP PCA figure: shared axis limits, coloured points, loading arrows."""
+    continuous, values, colour_of, legend_names = plan
+    fig = make_subplots(rows=1, cols=2, subplot_titles=titles)
+    _add_points(fig, 1, apca, continuous, values, colour_of, legend_names, show_legend=True)
+    _add_points(fig, 2, spca, continuous, values, colour_of, legend_names, show_legend=False)
+    fig.update_xaxes(range=[-lim, lim])
+    fig.update_yaxes(range=[-lim, lim])
+    fig.update_xaxes(title_text=f"PC1 ({apca.explained_variance_ratio[0]:.0%})", row=1, col=1)
+    fig.update_yaxes(title_text=f"PC2 ({apca.explained_variance_ratio[1]:.0%})", row=1, col=1)
+    fig.update_xaxes(title_text=f"PC1 ({spca.explained_variance_ratio[0]:.0%})", row=1, col=2)
+    fig.update_yaxes(title_text=f"PC2 ({spca.explained_variance_ratio[1]:.0%})", row=1, col=2)
+    _add_arrows(fig, 1, apca, n_arrows, lim)
+    _add_arrows(fig, 2, spca, n_arrows, lim)
+    fig.update_layout(height=470, legend={"title": {"text": colour_by}})
+    return fig
+
+
+def _stability_text(stab: dict) -> str:
+    """The bootstrap-stability sentence under a cluster summary."""
+    return (f"**Bootstrap stability (adjusted Rand index over {stab['n_boot']} re-clusterings): "
+            f"mean {stab['mean_ari']:.2f}, min {stab['min_ari']:.2f} — 1 = the same clusters every time, "
+            f"0 = random**")
+
+
 cohorts = common.get_cohorts()
 if cohorts is None:
     st.info("Load data on the Data page first.")
@@ -177,16 +203,34 @@ if run is None or run["key"] != common.fingerprint():
 
 with st.spinner("Loading the held-out explanation run…"):
     local = common.run_local_cached(key=run["key"], **run["params"])
-result, spca, apca = local["result"], local["shap_pca"], local["abundance_pca"]
+result: LocalResult = local["result"]
 
 st.title("PCA: abundance vs SHAP")
 st.caption("Unscaled PCA as in the paper")
 st.caption("case-subject clustering on PC1/PC2; k=4 is the paper's default")
 st.caption(f"SHAP values are in **{result.output_space}** space (probability for RF / log-odds for the L1-logistic)")
 
-rc_state = st.session_state.get("reclustered")
-fresh = rc_state is not None and rc_state["key"] == run["key"]
-clusters = rc_state["clusters"] if fresh else local["clusters"]
+st.header("Model transfer diagnostics")
+st.caption("Held-out AUROC per fold, and the fraction predicted as case per cohort (threshold prob > 0.5)")
+st.dataframe(local["fold_metrics"], use_container_width=True)
+st.dataframe(local["cohort_metrics"], use_container_width=True)
+if local["transfer"]["warn"]:
+    st.warning(local["transfer"]["message"] + " — the PCA maps below may separate cohorts, not disease subgroups.")
+
+per_cohort_mode = st.toggle("Per-cohort PCA & clustering", value=False, key="pca_per_cohort",
+                            help="Run PCA and k-means within each cohort — pooled PCA of a non-transferring "
+                                 "model can produce clusters that only separate cohorts")
+if per_cohort_mode:
+    with st.spinner("Recomputing the run with PCA and clustering inside each cohort…"):
+        local = common.run_local_cached(key=run["key"], **dict(run["params"], per_cohort=True))
+    st.caption("Per-cohort mode recomputes the run; clusters are within-cohort by construction, so the "
+               "cluster x cohort confounding check does not apply here.")
+elif local["cluster_confounding"] is not None:
+    conf = local["cluster_confounding"]
+    if conf["confounded"]:
+        st.warning("Cluster membership is strongly associated with cohort — " + conf["reason"])
+    st.dataframe(conf["crosstab"], use_container_width=True)
+    st.caption("cluster x cohort composition")
 
 meta = pd.concat([c.meta for c in cohorts])
 meta_cols = sorted(set(meta.columns)) if not meta.empty else []
@@ -194,52 +238,80 @@ options = ["true label", "predicted probability", "cohort", "cluster"] + meta_co
 if st.session_state.get("pca_colour") not in options:
     st.session_state["pca_colour"] = "true label"  # a stale metadata column from other data
 
-st.header("Side-by-side PCA")
-colour_by = st.selectbox("Colour by", options, key="pca_colour")
-n_arrows = st.number_input("Loading arrows per panel", min_value=0, max_value=20, value=5, key="pca_arrows")
+rc_state = st.session_state.get("reclustered")
+fresh = (rc_state is not None and rc_state["key"] == run["key"]
+         and bool(rc_state.get("per_cohort", False)) == per_cohort_mode)
 
-score_index = spca.scores.index
-lim = _axis_limit(apca.scores, spca.scores)
-continuous, values, colour_of, legend_names = _colour_mode(colour_by, result, cohorts, meta, meta_cols,
-                                                           clusters, score_index)
-
-fig = make_subplots(rows=1, cols=2, subplot_titles=["PCA of abundance (log10)", "PCA of SHAP values"])
-_add_points(fig, 1, apca, continuous, values, colour_of, legend_names, show_legend=True)
-_add_points(fig, 2, spca, continuous, values, colour_of, legend_names, show_legend=False)
-fig.update_xaxes(range=[-lim, lim])
-fig.update_yaxes(range=[-lim, lim])
-fig.update_xaxes(title_text=f"PC1 ({apca.explained_variance_ratio[0]:.0%})", row=1, col=1)
-fig.update_yaxes(title_text=f"PC2 ({apca.explained_variance_ratio[1]:.0%})", row=1, col=1)
-fig.update_xaxes(title_text=f"PC1 ({spca.explained_variance_ratio[0]:.0%})", row=1, col=2)
-fig.update_yaxes(title_text=f"PC2 ({spca.explained_variance_ratio[1]:.0%})", row=1, col=2)
-_add_arrows(fig, 1, apca, int(n_arrows), lim)
-_add_arrows(fig, 2, spca, int(n_arrows), lim)
-fig.update_layout(height=470, legend={"title": {"text": colour_by}})
-st.plotly_chart(fig, use_container_width=True)
-
-st.header("Choosing k")
-st.plotly_chart(_elbow_figure(local["elbow"]), use_container_width=True)
-st.caption("pick k at the elbow of the inertia curve; silhouette near 1 = well-separated clusters")
-
-st.header("Case subgroups")
-kk = st.slider("k (case clusters)", 2, 8, int(run["params"]["k"]), key="pca_k")
-if st.button("Re-cluster case subjects", key="pca_cluster"):
-    p = run["params"]
-    with st.spinner("Re-clustering case subjects…"):
-        rc_new = common.recluster_cached(key=run["key"], model=p["model"], scheme=p["scheme"],
-                                         n_splits=p["n_splits"], seed=p["seed"], correct_only=p["correct_only"],
-                                         k=int(kk), top_n=p["top_n"], n_estimators=p["n_estimators"])
-    st.session_state["reclustered"] = {"key": run["key"], "k": int(kk), "clusters": rc_new["clusters"],
-                                       "cluster_summary": rc_new["cluster_summary"],
-                                       "cluster_stability": rc_new["cluster_stability"]}
-    st.rerun()
-
-if fresh:
-    stab = rc_state["cluster_stability"]
-    st.plotly_chart(_cluster_figure(spca.scores, rc_state["clusters"], int(rc_state["k"]), lim),
+if per_cohort_mode:
+    runs: dict = local["per_cohort_runs"]
+    names = sorted(runs)
+    colour_by = st.selectbox("Colour by", options, key="pca_colour")
+    n_arrows = st.number_input("Loading arrows per panel", min_value=0, max_value=20, value=5, key="pca_arrows")
+    for name, tab in zip(names, st.tabs(names)):
+        with tab:
+            crun = runs[name]
+            shown = rc_state["runs"][name] if fresh else crun
+            clusters = shown["clusters"]
+            c_spca, c_apca = crun["shap_pca"], crun["abundance_pca"]
+            lim = _axis_limit(c_apca.scores, c_spca.scores)
+            plan = _colour_mode(colour_by, result, cohorts, meta, meta_cols, clusters, c_spca.scores.index)
+            fig = _pca_pair_figure(c_apca, c_spca, plan, int(n_arrows), lim, colour_by,
+                                   [f"PCA of abundance (log10) — {name}", f"PCA of SHAP values — {name}"])
+            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(_elbow_figure(crun["elbow"]), use_container_width=True)
+            st.caption("pick k at the elbow of the inertia curve; silhouette near 1 = well-separated clusters")
+            k_used = int(rc_state["k"]) if fresh else int(run["params"]["k"])
+            st.plotly_chart(_cluster_figure(c_spca.scores, clusters, k_used, lim), use_container_width=True)
+            st.dataframe(shown["cluster_summary"])
+            st.markdown(_stability_text(shown["cluster_stability"]))
+            st.caption("Bootstrap re-clusterings check how reproducible the case subgroups are.")
+    kk = st.slider("k (case clusters)", 2, 8, int(run["params"]["k"]), key="pca_k")
+    if st.button("Re-cluster case subjects (all cohorts)", key="pca_cluster"):
+        p = run["params"]
+        with st.spinner("Re-clustering case subjects within each cohort…"):
+            runs_new = common.recluster_cached(key=run["key"], model=p["model"], scheme=p["scheme"],
+                                               n_splits=p["n_splits"], seed=p["seed"],
+                                               correct_only=p["correct_only"], k=int(kk), run_k=int(p["k"]),
+                                               top_n=p["top_n"], n_estimators=p["n_estimators"],
+                                               explainer=p.get("explainer", "path_dependent"), per_cohort=True)
+        st.session_state["reclustered"] = {"key": run["key"], "per_cohort": True, "k": int(kk),
+                                           "runs": runs_new}
+        st.rerun()
+else:
+    spca, apca = local["shap_pca"], local["abundance_pca"]
+    clusters = rc_state["clusters"] if fresh else local["clusters"]
+    st.header("Side-by-side PCA")
+    colour_by = st.selectbox("Colour by", options, key="pca_colour")
+    n_arrows = st.number_input("Loading arrows per panel", min_value=0, max_value=20, value=5, key="pca_arrows")
+    lim = _axis_limit(apca.scores, spca.scores)
+    plan = _colour_mode(colour_by, result, cohorts, meta, meta_cols, clusters, spca.scores.index)
+    st.plotly_chart(_pca_pair_figure(apca, spca, plan, int(n_arrows), lim, colour_by,
+                                     ["PCA of abundance (log10)", "PCA of SHAP values"]),
                     use_container_width=True)
-    st.dataframe(rc_state["cluster_summary"])
-    st.markdown(f"**Bootstrap stability (adjusted Rand index over {stab['n_boot']} re-clusterings): "
-                f"mean {stab['mean_ari']:.2f}, min {stab['min_ari']:.2f} — 1 = the same clusters every time, "
-                f"0 = random**")
-    st.caption("Bootstrap re-clusterings check how reproducible the case subgroups are.")
+
+    st.header("Choosing k")
+    st.plotly_chart(_elbow_figure(local["elbow"]), use_container_width=True)
+    st.caption("pick k at the elbow of the inertia curve; silhouette near 1 = well-separated clusters")
+
+    st.header("Case subgroups")
+    kk = st.slider("k (case clusters)", 2, 8, int(run["params"]["k"]), key="pca_k")
+    if st.button("Re-cluster case subjects", key="pca_cluster"):
+        p = run["params"]
+        with st.spinner("Re-clustering case subjects…"):
+            rc_new = common.recluster_cached(key=run["key"], model=p["model"], scheme=p["scheme"],
+                                             n_splits=p["n_splits"], seed=p["seed"],
+                                             correct_only=p["correct_only"], k=int(kk), run_k=int(p["k"]),
+                                             top_n=p["top_n"], n_estimators=p["n_estimators"],
+                                             explainer=p.get("explainer", "path_dependent"), per_cohort=False)
+        st.session_state["reclustered"] = {"key": run["key"], "per_cohort": False, "k": int(kk),
+                                           "clusters": rc_new["clusters"],
+                                           "cluster_summary": rc_new["cluster_summary"],
+                                           "cluster_stability": rc_new["cluster_stability"]}
+        st.rerun()
+
+    if fresh:
+        st.plotly_chart(_cluster_figure(spca.scores, rc_state["clusters"], int(rc_state["k"]), lim),
+                        use_container_width=True)
+        st.dataframe(rc_state["cluster_summary"])
+        st.markdown(_stability_text(rc_state["cluster_stability"]))
+        st.caption("Bootstrap re-clusterings check how reproducible the case subgroups are.")

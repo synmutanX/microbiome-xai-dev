@@ -52,3 +52,16 @@ One short entry per milestone: what was done, commit hash, quality-gate status.
   Final gate green on the full acceptance sequence: `uv pip install -e ".[dev,app]"`, ruff
   (src/tests/scripts/app), pytest 48 passed, public safety, `mbxai simulate && mbxai local
   configs/simulated.yaml`, streamlit server health ok. Commit: 5591f0d
+
+- [M7] Transfer safeguards: `fold_metrics` / `cohort_metrics` (AUROC + fraction predicted as case, per fold
+  and per cohort) in local_summary.json, `tables/fold_metrics.tsv`+`cohort_metrics.tsv` and the app's new
+  "Model transfer diagnostics" section; warnings in CLI and on the SHAP-PCA page when held-out AUROC < 0.65
+  (pooled or any fold) or clusters are confounded with cohort (Cramér's V > 0.5 / any cluster > 90% one
+  cohort) with the cluster x cohort crosstab shown; per-cohort SHAP-PCA + clustering mode (CLI
+  `--per-cohort`, app toggle, per-cohort tables/figures/zip); explainer option `--explainer
+  path_dependent|interventional` (paper's setting, additivity held, ~1e-8). 19 new tests (local 46-file,
+  service e2e --per-cohort, app diagnostics/per-cohort/monkeypatched warnings). Gate green: ruff clean,
+  67 tests in 92 s, safety 65 files. Verified on real data: T2D LODO prints both warnings (AUROC 0.49 /
+  min fold 0.48; Cramér's V 1.00, cluster 1 = 100% China) + crosstab; cirrhosis stays warning-free;
+  per-cohort and interventional runs on cirrhosis/simulated produce all files with additivity 0.0.
+  Commit: (hash after commit)

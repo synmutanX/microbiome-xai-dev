@@ -98,17 +98,22 @@ with c_k:
 with c_trees:
     trees = st.number_input("RF trees", min_value=50, max_value=1000, value=300, step=50,
                             key="loc_n_estimators", help="CLI default is 500; lower is faster")
-c_splits, c_correct = st.columns(2)
+c_splits, c_correct, c_explainer = st.columns(3)
 with c_splits:
     splits = st.number_input("CV splits (oof)", 2, 10, 5, key="loc_splits")
 with c_correct:
     correct_only = st.checkbox("Explain correctly predicted subjects only", value=True, key="loc_correct_only",
                                help="The paper's default: PCA and subgroups are built on subjects the model "
                                     "called right")
+with c_explainer:
+    explainer = st.selectbox("SHAP explainer", ["path_dependent", "interventional"], key="loc_explainer",
+                             help="path_dependent: library default (fast). interventional: the paper's "
+                                  "setting — the held-out set is the SHAP background")
 
 if st.button("Run held-out explanation", key="loc_run"):
     params = {"model": model, "scheme": scheme, "n_splits": int(splits), "seed": 42, "k": int(k),
-              "top_n": 10, "n_boot": 50, "correct_only": bool(correct_only), "n_estimators": int(trees)}
+              "top_n": 10, "n_boot": 50, "correct_only": bool(correct_only), "n_estimators": int(trees),
+              "explainer": explainer}
     key = common.fingerprint()
     with st.spinner("Running held-out SHAP + PCA + clustering (the slow step)…"):
         common.run_local_cached(key=key, **params)

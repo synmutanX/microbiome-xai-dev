@@ -11,9 +11,10 @@
 | M4 Other diseases (R export, IBD config, cirrhosis/T2D smoke) | done | 3339af3 |
 | M5 Packaging and CI (Dockerfile, .dockerignore, ci.yml) | done | b03297b |
 | M6 Docs and morning report | done | 5591f0d |
+| M7 Transfer safeguards (fold AUROC, confounding warnings, per-cohort mode, explainer option) | done | (pending) |
 
 Every commit went through the full quality gate: `ruff check src tests scripts app`, `pytest -q`
-(48 tests, ~81 s at the end), `python scripts/check_public_safety.py`. No existing test was modified or
+(67 tests, ~92 s after M7), `python scripts/check_public_safety.py`. No existing test was modified or
 loosened; no existing public function changed signature or behaviour.
 
 ## How to try it
@@ -28,6 +29,8 @@ mbxai simulate --out data/simulated && mbxai local configs/simulated.yaml --out 
 mbxai fetch-mlrepo --out data/mlrepo
 mbxai local configs/cirrhosis_china.yaml --out results/local_cirrhosis   # single cohort -> oof
 mbxai local configs/t2d_sweden_china.yaml --out results/local_t2d        # two cohorts -> lodo
+mbxai local configs/t2d_sweden_china.yaml --out results/local_t2d_pc --per-cohort   # M7: PCA per cohort
+mbxai local configs/cirrhosis_china.yaml --out results/local_cirrhosis_int --explainer interventional  # M7
 
 # web app: pick "Load demo data" on the Data page (offline), then Local explanation -> Run
 streamlit run app/streamlit_app.py
@@ -59,6 +62,17 @@ docker build -t mbxai-app . && docker run -p 8501:8501 mbxai-app
    predicted case subject (fallback: highest-probability case).
 9. On the T2D LODO run, bootstrap cluster stability came out ARI = 1.0 (mean over 50 re-clusterings) —
    plausible for well-separated groups, but worth a look.
+10. **M7 thresholds were taken from your instruction**: warn at held-out AUROC < 0.65 (pooled OR any fold),
+    confounding at Cramér's V > 0.5 or any cluster > 90% from one cohort. All are function parameters
+    (`transferability`, `cluster_cohort_association`) if you want different cutoffs. Demonstrated live:
+    `mbxai local configs/t2d_sweden_china.yaml --out results/local_t2d` now prints both warnings
+    (pooled AUROC 0.49, min fold 0.48; Cramér's V 1.00, cluster 1 = 100% China) plus the crosstab; the
+    cirrhosis single-cohort run stays warning-free. The simulated demo data itself triggers the
+    confounding warning (V 0.75 — its cohort baselines are strong by construction), which is a good
+    showcase for the per-cohort mode.
+11. M7 "interventional" = the paper's setting: TreeSHAP with an Independent masker over the explained
+    held-out set (transformed space), `max_samples=len`. Additivity error stays ≤ ~1e-8 (reported 0.0 after
+    rounding). The L1-logistic keeps its LinearExplainer in both modes (background-based by construction).
 
 ## Blocked / known issues
 
@@ -84,6 +98,11 @@ docker build -t mbxai-app . && docker run -p 8501:8501 mbxai-app
 - App default RF trees 300 (CLI default 500 unchanged); cached app runners keyed on a data fingerprint +
   parameters; uploads/demo in a per-session temp dir; MLRepo cached in `~/.cache/mbxai` (outside the repo).
 - IBD config ships placeholders; UC/Crohn's variant commented out.
+- M7: fold/cohort AUROC + case-fraction diagnostics everywhere (JSON, CLI, app); transfer warning on pooled
+  OR any-fold AUROC < 0.65; cluster-cohort confounding via Cramér's V / 90% purity with the crosstab shown;
+  per-cohort PCA+clustering mode (CLI `--per-cohort`, app toggle); `--explainer path_dependent|interventional`
+  options added as behaviour-preserving optional kwargs; `recluster_cached` no longer recomputes held-out SHAP
+  when only k changes.
 
 ## Suggested next steps
 

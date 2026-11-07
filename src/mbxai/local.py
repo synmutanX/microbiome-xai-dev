@@ -18,10 +18,11 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 import shap
+from scipy.stats import chi2_contingency
 from sklearn.cluster import KMeans
 from sklearn.decomposition import PCA
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import adjusted_rand_score, silhouette_score
+from sklearn.metrics import adjusted_rand_score, roc_auc_score, silhouette_score
 from sklearn.model_selection import StratifiedKFold
 from sklearn.pipeline import Pipeline
 
@@ -31,27 +32,46 @@ from .models import make_model
 # ------------------------------------------------------------------- shap
 
 
-def shap_with_base(model: Pipeline, X_explain: pd.DataFrame,
-                   X_background: pd.DataFrame) -> tuple[pd.DataFrame, float, str]:
+_EXPLAINERS = ("path_dependent", "interventional")
+
+
+def _check_explainer(explainer: str) -> None:
+    """Reject unknown SHAP modes up front, naming both valid options in the error."""
+    if explainer not in _EXPLAINERS:
+        raise ValueError(f"unknown explainer '{explainer}', use 'path_dependent' or 'interventional'")
+
+
+def shap_with_base(model: Pipeline, X_explain: pd.DataFrame, X_background: pd.DataFrame,
+                   explainer: str = "path_dependent") -> tuple[pd.DataFrame, float, str]:
     """SHAP values (case class, samples x model features) for a fitted Pipeline, plus base value and output space.
 
     RF path-dependent TreeSHAP is exactly additive against predict_proba ("probability"); the
     LinearExplainer of the L1-logistic model is exactly additive against decision_function
     ("log-odds"), so base + sum(SHAP) reconstructs the per-sample model output in that space.
+    explainer="interventional" switches the forest to the paper's setting: the explained set itself
+    is the background, in the transformed space. That ties attributions to how the model scores
+    perturbed feature combinations instead of to training-set co-occurrence, at the price of a
+    small sampling error in the additivity. The option only changes TreeSHAP: the L1-logistic keeps
+    its background-based LinearExplainer in both modes, by construction.
     """
+    _check_explainer(explainer)
     Xt = model[:-1].transform(X_explain)
     clf = model[-1]
     if isinstance(clf, RandomForestClassifier):
-        explainer = shap.TreeExplainer(clf)
-        values = np.asarray(explainer.shap_values(Xt.to_numpy()))
+        if explainer == "interventional":
+            masker = shap.maskers.Independent(Xt, max_samples=len(Xt))  # explained set as background, as in the paper
+            tree = shap.TreeExplainer(clf, data=masker)
+        else:
+            tree = shap.TreeExplainer(clf)
+        values = np.asarray(tree.shap_values(Xt.to_numpy()))
         if values.ndim == 3:      # (n, features, classes) in recent SHAP, (classes, n, features) in older ones
             values = values[..., 1] if values.shape[-1] == 2 else values[1]
-        base = float(np.atleast_1d(explainer.expected_value)[-1])
+        base = float(np.atleast_1d(tree.expected_value)[-1])
         space = "probability"
     else:
-        explainer = shap.LinearExplainer(clf, model[:-1].transform(X_background).to_numpy())
-        values = np.asarray(explainer.shap_values(Xt.to_numpy()))
-        base = float(np.atleast_1d(explainer.expected_value).ravel()[-1])
+        linear = shap.LinearExplainer(clf, model[:-1].transform(X_background).to_numpy())
+        values = np.asarray(linear.shap_values(Xt.to_numpy()))
+        base = float(np.atleast_1d(linear.expected_value).ravel()[-1])
         space = "log-odds"
     return pd.DataFrame(values, index=X_explain.index, columns=Xt.columns), base, space
 
@@ -71,6 +91,7 @@ class LocalResult:
     output_space: str
     model_name: str
     scheme: str
+    explainer: str = "path_dependent"  # SHAP mode used for the forest folds; unused by linear models
 
 
 @dataclass
@@ -97,18 +118,22 @@ def _fold_model(model_name: str, seed: int, model_kw: dict) -> Pipeline:
 
 
 def held_out_shap(cohorts: list[Cohort], model_name: str, scheme: str = "lodo", n_splits: int = 5,
-                  seed: int = 42, **model_kw) -> LocalResult:
+                  seed: int = 42, explainer: str = "path_dependent", **model_kw) -> LocalResult:
     """Explain and predict every sample with a model that did not see it.
 
     lodo trains on all other cohorts (needs >= 2); oof runs stratified K-fold inside each cohort
     and also works with a single one. All cohorts are aligned to the union feature space before any
     split, so a taxon a fold model did not use contributes exactly 0 and the tables line up across
     cohorts. Invariant: base_value + shap.sum(axis=1) == output.
+    explainer selects the forest SHAP mode ("path_dependent" or "interventional", see
+    shap_with_base; ignored for linear models) and is recorded on the returned result.
     """
     if scheme not in {"lodo", "oof"}:
         raise ValueError(f"unknown scheme '{scheme}', use 'lodo' or 'oof'")
     if scheme == "lodo" and len(cohorts) < 2:
         raise ValueError("lodo needs at least 2 cohorts; for a single cohort use scheme='oof'")
+    _check_explainer(explainer)
+
     cols = shared_feature_space(cohorts)
     aligned = {c.name: align_features(c.X, cols) for c in cohorts}
     X_all = pd.concat([aligned[c.name] for c in cohorts])
@@ -134,7 +159,7 @@ def held_out_shap(cohorts: list[Cohort], model_name: str, scheme: str = "lodo", 
     cohort_parts: list[pd.Series] = []
     for t, X_train, y_train, X_test, fold_label in fold_specs:
         model = _fold_model(model_name, seed, model_kw).fit(X_train, y_train)
-        sv, base, space = shap_with_base(model, X_test, X_train)
+        sv, base, space = shap_with_base(model, X_test, X_train, explainer=explainer)
         prob = pd.Series(model.predict_proba(X_test)[:, 1], index=X_test.index)
         output = prob if space == "probability" else pd.Series(model.decision_function(X_test), index=X_test.index)
         shap_parts.append(sv)
@@ -157,6 +182,7 @@ def held_out_shap(cohorts: list[Cohort], model_name: str, scheme: str = "lodo", 
         output_space=space,
         model_name=model_name,
         scheme=scheme,
+        explainer=explainer,
     )
 
 
@@ -168,6 +194,105 @@ def correctly_predicted(result: LocalResult, threshold: float = 0.5) -> pd.Serie
     """
     predicted = (result.prob > threshold).astype(int)
     return pd.Series(predicted.to_numpy() == result.y.to_numpy(), index=result.prob.index)
+
+
+# ------------------------------------------------- held-out transfer diagnostics
+
+
+def fold_metrics(result: LocalResult, threshold: float = 0.5) -> pd.DataFrame:
+    """Per-held-out-fold quality table: cohort, fold, n, n_cases, auc, frac_pred_case, in fold order.
+
+    For lodo a fold IS a held-out cohort, so these rows double as the per-cohort numbers; for oof
+    a fold is one stratified split inside a cohort and callers pool with cohort_metrics. auc is
+    nan (not an exception) when a fold holds a single class: uploads can be degenerate and nan
+    keeps the row complete. frac_pred_case uses the strict prob > threshold rule of
+    correctly_predicted, so the two summaries always agree.
+    """
+    rows = []
+    # (cohort, fold) pairs, not fold ids alone: oof fold numbers restart at 0 in every cohort
+    for cohort, fold in dict.fromkeys(zip(result.cohort, result.fold)):
+        mask = (result.cohort == cohort) & (result.fold == fold)
+        prob, y = result.prob[mask], result.y[mask]
+        auc = float(roc_auc_score(y, prob)) if y.nunique() == 2 else float("nan")
+        rows.append({"cohort": str(cohort), "fold": fold,
+                     "n": int(mask.sum()), "n_cases": int(y.sum()),
+                     "auc": auc, "frac_pred_case": float((prob > threshold).mean())})
+    return pd.DataFrame(rows, columns=["cohort", "fold", "n", "n_cases", "auc", "frac_pred_case"])
+
+
+def cohort_metrics(result: LocalResult, threshold: float = 0.5) -> pd.DataFrame:
+    """Per-cohort quality table pooling ALL held-out samples of a cohort (across its oof folds).
+
+    Index is the cohort name; same columns as fold_metrics minus fold. For lodo this equals
+    fold_metrics row by row (a fold is the whole cohort); for oof it is the pooled view, because
+    transferability asks how a cohort fares overall, not per split.
+    """
+    rows = []
+    for cohort in pd.unique(result.cohort):    # unique keeps the cohort order of the run
+        mask = result.cohort == cohort
+        prob, y = result.prob[mask], result.y[mask]
+        auc = float(roc_auc_score(y, prob)) if y.nunique() == 2 else float("nan")
+        rows.append({"cohort": cohort, "n": int(mask.sum()), "n_cases": int(y.sum()),
+                     "auc": auc, "frac_pred_case": float((prob > threshold).mean())})
+    return pd.DataFrame(rows, columns=["cohort", "n", "n_cases", "auc", "frac_pred_case"]).set_index("cohort")
+
+
+def transferability(result: LocalResult, threshold_auc: float = 0.65) -> dict:
+    """Does the held-out model transfer well enough for its local explanations to mean anything?
+
+    warn fires when the pooled AUROC is below threshold_auc OR any single finite fold AUROC is:
+    one fold at chance is already the "the model did not learn this cohort" case (e.g. the T2D
+    run where one fold was all China cases near chance), so a good pooled score must not be
+    allowed to hide it. Single-class folds contribute nan and are ignored by the nan-aware minimum.
+    """
+    pooled_auc = float(roc_auc_score(result.y, result.prob))
+    aucs = fold_metrics(result)["auc"].to_numpy()
+    finite = aucs[np.isfinite(aucs)]
+    min_fold_auc = float(finite.min()) if finite.size else float("nan")
+    warn = bool(pooled_auc < threshold_auc or (finite < threshold_auc).any())
+    message = None
+    if warn:
+        message = (f"held-out AUROC {pooled_auc:.2f} (min fold {min_fold_auc:.2f}) is below "
+                   f"{threshold_auc:.2f}: local explanations of a model that does not transfer "
+                   "are not interpretable")
+    return {"pooled_auc": pooled_auc, "min_fold_auc": min_fold_auc, "threshold": threshold_auc,
+            "warn": warn, "message": message}
+
+
+def cluster_cohort_association(result: LocalResult, clusters: pd.Series, v_threshold: float = 0.5,
+                               purity_threshold: float = 0.9) -> dict:
+    """Are the k-means clusters of the case subjects really cohort artefacts in disguise?
+
+    clusters is a cluster_cases output (Series over CASE sample ids, labels 1..k); the cluster x
+    cohort crosstab is judged two ways: Cramér's V for overall association and the dominant-cohort
+    share of each cluster for one perfectly pure cluster. Either trigger sets confounded=True --
+    the motivation is the run where one cluster was exactly the China cases. With a single cohort
+    there is nothing to contrast, so confounding is reported as undefined (not confounded).
+    """
+    crosstab = pd.crosstab(clusters, result.cohort.reindex(clusters.index))
+    share = {}
+    for label in crosstab.index:
+        row = crosstab.loc[label]
+        share[int(label)] = float(row.max() / row.sum())
+    if crosstab.shape[1] == 1:
+        return {"crosstab": crosstab, "cramers_v": float("nan"), "dominant_share": share,
+                "confounded": False, "reason": "single cohort: cluster-cohort confounding is not defined",
+                "v_threshold": v_threshold, "purity_threshold": purity_threshold}
+    n = int(crosstab.to_numpy().sum())
+    chi2 = float(chi2_contingency(crosstab)[0])
+    v = float(np.sqrt(chi2 / (n * (min(crosstab.shape) - 1))))
+    reasons = []
+    if v > v_threshold:
+        reasons.append(f"Cramér's V {v:.2f} > {v_threshold}")
+    reasons += [f"cluster {label} is {s:.0%} cohort {crosstab.loc[label].idxmax()}"
+                for label, s in share.items() if s > purity_threshold]
+    confounded = bool(reasons)
+    if confounded:
+        reason = "; ".join(reasons)
+    else:
+        reason = f"Cramér's V {v:.2f}; largest cluster-cohort share {max(share.values()):.0%}"
+    return {"crosstab": crosstab, "cramers_v": v, "dominant_share": share, "confounded": confounded,
+            "reason": reason, "v_threshold": v_threshold, "purity_threshold": purity_threshold}
 
 
 # -------------------------------------------------------------------- pca

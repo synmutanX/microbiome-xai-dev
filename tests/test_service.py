@@ -101,6 +101,42 @@ def test_run_local_auto_lodo(cohorts_abc):
     assert res["scheme"] == "lodo"
 
 
+def test_run_local_reports_diagnostics(cohorts_abc):
+    """Every run_local call reports held-out quality, transferability and cluster-cohort confounding."""
+    res = service.run_local(cohorts_abc, "rf", n_boot=2, n_estimators=60)
+    fm = res["fold_metrics"]
+    assert len(fm) == 3 and (fm["fold"] == fm["cohort"]).all()          # lodo: one held-out fold per cohort
+    assert list(res["cohort_metrics"].index) == ["A", "B", "C"]
+    tr = res["transfer"]
+    assert 0 < tr["pooled_auc"] < 1 and isinstance(tr["warn"], bool)
+    assert (tr["message"] is not None) == tr["warn"]                    # message only accompanies a warning
+    cc = res["cluster_confounding"]
+    assert isinstance(cc["cramers_v"], float) or np.isnan(cc["cramers_v"])
+    assert cc["crosstab"].shape == (4, 3)                               # k clusters x n cohorts
+    assert res["explainer"] == "path_dependent" and res["per_cohort"] is False
+
+
+def test_run_local_explainer_passthrough(cohort_a):
+    """The explainer kwarg reaches held_out_shap and is recorded on the LocalResult."""
+    res = service.run_local([cohort_a], "rf", n_boot=3, n_estimators=60, explainer="interventional")
+    assert res["result"].explainer == "interventional"
+
+
+def test_run_local_per_cohort(cohorts_abc):
+    """per_cohort=True clusters each cohort on its own PCA and drops the pooled artefacts."""
+    res = service.run_local(cohorts_abc, "rf", n_boot=2, n_estimators=60, per_cohort=True)
+    assert set(res["per_cohort_runs"]) == {"A", "B", "C"}
+    for name, run in res["per_cohort_runs"].items():
+        case_ids = set(res["result"].shap.index[(res["result"].cohort == name) & (res["result"].y == 1)])
+        assert set(run["clusters"].index) <= case_ids                   # only that cohort's case subjects
+        assert set(run["clusters"].unique()) <= set(range(1, 5))        # labels within 1..k
+        assert run["case_mask"].index.equals(run["shap_pca"].scores.index)
+    assert "shap_pca" not in res and "clusters" not in res              # no pooled PCA/clustering artefacts
+    assert res["cluster_confounding"] is None
+    assert res["additivity_max_abs_error"] < 1e-4
+    assert len(res["fold_metrics"]) == 3
+
+
 def test_run_validation_shapes(cohorts_abc):
     res = service.run_validation(cohorts_abc, "rf", n_splits=3, n_repeats=1)
     assert set(res["loso"].columns) >= {"held_out", "auc"}
@@ -143,6 +179,34 @@ def test_cli_local_end_to_end(tmp_path):
     assert {"scheme", "output_space", "additivity_max_abs_error", "waterfall_sample", "n_samples"} <= set(summary)
     assert summary["scheme"] == "lodo" and summary["n_samples"] == 120
     assert summary["additivity_max_abs_error"] < 1e-4
+
+
+def test_cli_local_per_cohort_end_to_end(tmp_path):
+    """`mbxai local --per-cohort` writes per-cohort tables/figures and the pooled ones only when pooled."""
+    d = tmp_path / "data" / "simulated"
+    simulate(d, n_taxa=40, n_per_cohort=40, seed=3)
+    out = tmp_path / "out"
+    cli.main(["local", "configs/simulated.yaml", "--out", str(out), "--data-root", str(tmp_path),
+              "--explainer", "interventional", "--per-cohort"])
+    always = ["tables/local_shap.tsv", "tables/predictions.tsv", "tables/fold_metrics.tsv",
+              "tables/cohort_metrics.tsv", "figures/waterfall_example.png", "local_summary.json"]
+    per_cohort = [f"tables/{stem}_{slug}.tsv" for slug in "abc"
+                  for stem in ["shap_pca", "abundance_pca", "clusters", "cluster_summary"]]
+    per_cohort += [f"figures/pca_shap_vs_abundance_{slug}.png" for slug in "abc"]
+    for f in always + per_cohort:
+        assert (out / f).exists() and (out / f).stat().st_size > 0, f
+    for f in ["tables/shap_pca.tsv", "tables/abundance_pca.tsv", "tables/clusters.tsv",
+              "tables/cluster_summary.tsv", "tables/cluster_cohort.tsv"]:
+        assert not (out / f).exists(), f                                # pooled artefacts absent
+    pred = pd.read_csv(out / "tables" / "predictions.tsv", sep="\t")
+    assert list(pred.columns) == ["sample", "cohort", "fold", "y", "prob", "base_value", "output"]
+    assert len(pred) == 120
+    summary = json.loads((out / "local_summary.json").read_text())
+    assert summary["explainer"] == "interventional" and summary["per_cohort"] is True
+    assert isinstance(summary["transfer"], dict) and "warn" in summary["transfer"]
+    assert isinstance(summary["fold_metrics"], list) and len(summary["fold_metrics"]) == 3
+    assert summary["cluster_confounding"] is None
+    assert set(summary["per_cohort_runs"]) == {"A", "B", "C"}
 
 
 def test_download_mlrepo_unknown_dataset():

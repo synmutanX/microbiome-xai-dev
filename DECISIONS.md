@@ -53,3 +53,27 @@ Ambiguities resolved overnight, one line each: `- [M#] decision | alternatives c
   `streamlit run` whose health endpoint answers. Note: the sandbox needed `mkdir -p /repo` before the
   bind (no overlay) and the final SIF needed `--fakeroot` (subuid-owned chown files are unreadable
   otherwise); the SIF stays in /tmp, nothing large enters the repo.
+- [M7] The explainer and per-cohort options are new OPTIONAL keyword arguments with behaviour-preserving
+  defaults on `shap_with_base` / `held_out_shap` / `run_local` | parallel new functions (run_local_per_cohort,
+  shap_with_base_interventional) | the instruction asks for options; defaults keep every existing caller and
+  test working, and no existing signature changes shape for its current callers.
+- [M7] The transfer warning fires when the pooled held-out AUROC OR any single fold AUROC is below 0.65 |
+  pooled AUROC only | one fold at chance (the T2D China fold at 0.48) is already the "does not transfer"
+  case and a decent pooled number must not hide it.
+- [M7] "interventional" reproduces the paper's setting: TreeSHAP with an Independent masker over the
+  EXPLAINED held-out set in the transformed space (max_samples=len, no subsampling) | background = the
+  training fold | scripts/reproduce_rynazal2023.py uses the test set as its own background; additivity stays
+  ≤ ~1e-8. The L1-logistic keeps LinearExplainer in both modes (background-based by construction).
+- [M7] Cluster-cohort confounding: Cramér's V > 0.5 or any cluster > 90% from one cohort, crosstab always
+  shown; single-cohort runs report "not defined" (nothing to contrast) and per-cohort mode skips the check
+  (clusters are within-cohort by construction) | always-on purity rule | with one cohort the 90% rule would
+  fire trivially on every run.
+- [M7] `fold_metrics` groups by (cohort, fold) pairs — oof fold numbers restart at 0 in every cohort, so
+  grouping by fold id alone would pool cohorts into one row | groupby fold only | caught by review on the
+  multi-cohort oof path; regression test added.
+- [M7] `app.common.recluster_cached` now reuses the run's ORIGINAL k when hitting the run cache and only
+  re-clusters at the page k | keep passing the page k | the old behaviour recomputed held-out SHAP for every
+  k change, the opposite of the function's own docstring; results were identical, cost was not.
+- [M7] In per-cohort zip mode the reproduced command keeps the run's original k (a per-cohort re-cluster is
+  UI state, not part of that zip) and the zip writes `elbow_{cohort}.tsv` per cohort | pooled elbow only |
+  the pooled `elbow` key does not exist in per-cohort runs; the zip must build in both modes.

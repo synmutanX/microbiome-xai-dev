@@ -9,18 +9,22 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mbxai.io import align_features, load_mlrepo, shared_feature_space
+from mbxai.io import Cohort, align_features, load_mlrepo, shared_feature_space
 from mbxai.local import (
     LocalResult,
     PCAResult,
     abundance_pca,
     cluster_cases,
+    cluster_cohort_association,
     cluster_stability,
+    cohort_metrics,
     correctly_predicted,
     describe_clusters,
     elbow_silhouette,
+    fold_metrics,
     held_out_shap,
     shap_pca,
+    transferability,
     waterfall_frame,
 )
 from mbxai.models import make_model
@@ -46,6 +50,13 @@ def lasso_lodo(cohorts):
 @pytest.fixture(scope="module")
 def rf_pca(rf_lodo):
     return shap_pca(rf_lodo.shap, n_components=2, seed=0)
+
+
+@pytest.fixture(scope="module")
+def rf_oof_single(sim):
+    d, _ = sim
+    a = load_mlrepo("A", d / "cohort_A", "task-case-control.txt", ["Case"], ["Control"])
+    return held_out_shap([a], "rf", scheme="oof", seed=42, n_estimators=60)
 
 
 # ------------------------------------------------------------ held_out_shap
@@ -119,6 +130,65 @@ def test_unknown_scheme_raises(cohorts):
         held_out_shap(cohorts, "rf", scheme="nope")
 
 
+# --------------------------------------- explainer modes + held-out diagnostics
+def test_interventional_additivity(cohorts):
+    res = held_out_shap(cohorts, "rf", scheme="lodo", seed=42, n_estimators=60, explainer="interventional")
+    assert res.output_space == "probability" and res.explainer == "interventional"
+    np.testing.assert_allclose(res.base_value + res.shap.sum(axis=1), res.output, atol=1e-4)
+
+
+def test_default_explainer_is_path_dependent(rf_lodo):
+    assert rf_lodo.explainer == "path_dependent"
+
+
+def test_unknown_explainer_raises(cohorts):
+    with pytest.raises(ValueError, match="explainer"):
+        held_out_shap(cohorts, "rf", scheme="lodo", explainer="nope")
+
+
+def test_fold_metrics_lodo(rf_lodo):
+    fm = fold_metrics(rf_lodo)
+    assert list(fm["fold"]) == ["A", "B", "C"]                      # row order follows the folds
+    assert (fm["fold"] == fm["cohort"]).all()                       # a lodo fold is its cohort
+    assert (fm["auc"].between(0, 1) | fm["auc"].isna()).all()
+    assert fm["frac_pred_case"].between(0, 1).all()
+    assert fm["n"].sum() == len(rf_lodo.y) and fm["n_cases"].sum() == int(rf_lodo.y.sum())
+
+
+def test_cohort_metrics_pools_fold_metrics(rf_lodo):
+    pooled = fold_metrics(rf_lodo).set_index("cohort").drop(columns="fold")
+    assert cohort_metrics(rf_lodo).equals(pooled)                   # lodo: a cohort is one whole fold
+
+
+def test_fold_metrics_oof_single_cohort(rf_oof_single):
+    fm = fold_metrics(rf_oof_single)
+    assert len(fm) == 5 and (fm["cohort"] == "A").all()             # one row per stratified fold
+    assert fm["n"].sum() == len(rf_oof_single.y)
+
+def test_fold_metrics_oof_multiple_cohorts(cohorts):
+    res = held_out_shap(cohorts, "rf", scheme="oof", n_splits=5, seed=42, n_estimators=60)
+    fm = fold_metrics(res)
+    assert len(fm) == 15 and set(fm["cohort"]) == {"A", "B", "C"}   # 5 folds x 3 cohorts, not 5 rows
+    assert fm["n"].sum() == len(res.y)
+    assert (fm.groupby("cohort")["n"].sum() == 60).all()            # each cohort keeps its own samples
+
+
+def test_transferability_thresholds(rf_lodo):
+    bad = transferability(rf_lodo, threshold_auc=0.99)
+    assert bad["warn"] is True and "not interpretable" in bad["message"]
+    good = transferability(rf_lodo, threshold_auc=0.0)
+    assert good["warn"] is False and good["message"] is None
+
+
+def test_transferability_broken_signal(cohorts):
+    rng = np.random.default_rng(7)
+    broken = [Cohort(name=c.name, X=c.X,
+                     y=pd.Series(c.y.to_numpy()[rng.permutation(len(c.y))], index=c.y.index, name=c.y.name))
+              for c in cohorts]
+    out = transferability(held_out_shap(broken, "rf", scheme="lodo", seed=42, n_estimators=60))
+    assert out["pooled_auc"] < 0.65 and out["warn"] is True
+
+
 # --------------------------------------------------------------- pca + mask
 def test_pca_shapes_and_loadings(rf_lodo, rf_pca):
     assert isinstance(rf_pca, PCAResult)
@@ -178,6 +248,34 @@ def test_cluster_stability_too_few_cases(rf_pca):
     mask.iloc[:2] = True
     with pytest.raises(ValueError, match="case samples"):
         cluster_stability(rf_pca.scores, mask, k=3, n_boot=2)
+
+
+# ---------------------------------------------- cluster-cohort confounding
+def test_cluster_cohort_association_confounded(rf_lodo):
+    case_cohort = rf_lodo.cohort[rf_lodo.y == 1]
+    clusters = case_cohort.map({"A": 1, "B": 2, "C": 3}).rename("cluster")   # cohort -> its own cluster id
+    out = cluster_cohort_association(rf_lodo, clusters)
+    assert out["confounded"] is True and out["cramers_v"] == pytest.approx(1.0)
+    assert set(out["dominant_share"].values()) == {1.0}
+    ct = out["crosstab"].to_numpy()
+    assert not (ct - np.diag(np.diag(ct))).any()                    # diagonal: every cluster is one cohort
+
+
+def test_cluster_cohort_association_balanced(rf_lodo):
+    case_cohort = rf_lodo.cohort[rf_lodo.y == 1]
+    clusters = (case_cohort.groupby(case_cohort).cumcount() % 2 + 1).rename("cluster")
+    out = cluster_cohort_association(rf_lodo, clusters)
+    assert out["confounded"] is False and out["cramers_v"] < 0.5
+    assert ">" not in out["reason"]                                 # summary line, no trigger named
+
+
+def test_cluster_cohort_association_single_cohort(rf_oof_single):
+    scores = shap_pca(rf_oof_single.shap, n_components=2, seed=0).scores
+    clusters = cluster_cases(scores, rf_oof_single.y == 1, k=2, seed=0)
+    out = cluster_cohort_association(rf_oof_single, clusters)
+    assert out["confounded"] is False and np.isnan(out["cramers_v"])
+    assert "single cohort" in out["reason"]
+    assert set(out["dominant_share"].values()) == {1.0}
 
 
 # ----------------------------------------------------------------- summaries

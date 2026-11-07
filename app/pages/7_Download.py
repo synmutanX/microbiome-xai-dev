@@ -32,14 +32,20 @@ def _safe(name: str) -> str:
     return re.sub(_SANITIZE, "_", str(name))
 
 
-def _cli_command(scheme: str, model: str, k: int) -> str:
+def _cli_command(scheme: str, model: str, k: int, explainer: str = "path_dependent",
+                 per_cohort: bool = False) -> str:
     """The exact `mbxai local` command that reproduces this run inside the unzipped folder."""
-    return f"mbxai local config.yaml --out results/local --scheme {scheme} --model {model} --k {k}"
+    cmd = f"mbxai local config.yaml --out results/local --scheme {scheme} --model {model} --k {k}"
+    if explainer == "interventional":
+        cmd += " --explainer interventional"
+    if per_cohort:
+        cmd += " --per-cohort"
+    return cmd
 
 
-def _header_lines(source: dict, scheme: str, model: str, k: int) -> list[str]:
+def _header_lines(source: dict, scheme: str, model: str, k: int, explainer: str, per_cohort: bool) -> list[str]:
     """Comment block prefixed to config.yaml: the reproduce command plus a per-kind data hint."""
-    lines = ["# Reproduce this run with the CLI:", f"#   {_cli_command(scheme, model, k)}"]
+    lines = ["# Reproduce this run with the CLI:", f"#   {_cli_command(scheme, model, k, explainer, per_cohort)}"]
     kind = source.get("kind")
     if kind == "demo":
         lines.append("#   (first: mbxai simulate --out data/simulated)")
@@ -71,7 +77,8 @@ def _upload_config(source: dict, cohorts: list[Cohort], p: dict) -> dict:
             "seed": p["seed"], "cohorts": entries}
 
 
-def _config_text(source: dict, cohorts: list[Cohort], p: dict, scheme: str, k: int) -> str:
+def _config_text(source: dict, cohorts: list[Cohort], p: dict, scheme: str, k: int, explainer: str,
+                 per_cohort: bool) -> str:
     """config.yaml: the CLI comment header plus the original (or rebuilt) config text."""
     kind = source.get("kind")
     if kind == "demo":
@@ -80,7 +87,8 @@ def _config_text(source: dict, cohorts: list[Cohort], p: dict, scheme: str, k: i
         text = Path(source["config_path"]).read_text()
     else:
         text = yaml.safe_dump(_upload_config(source, cohorts, p), sort_keys=False)
-    return "".join(line + "\n" for line in _header_lines(source, scheme, p["model"], k)) + text
+    return "".join(line + "\n" for line in _header_lines(source, scheme, p["model"], k, explainer,
+                                                         per_cohort)) + text
 
 
 def _copy_upload_tables(source: dict, root: Path) -> None:
@@ -123,21 +131,36 @@ def _data_hint(source: dict) -> str:
     return hints.get(kind, "Data: paths are given in config.yaml.")
 
 
-def _readme_text(source: dict, result: LocalResult, scheme: str, model: str, k: int) -> str:
-    """Five plain lines: what this is, how to reproduce it, the data, the SHAP space, the disclaimer."""
+def _readme_text(source: dict, result: LocalResult, scheme: str, model: str, k: int, explainer: str,
+                 per_cohort: bool, transfer: dict, confounded: bool) -> str:
+    """Plain lines: what this is, how to reproduce it, the data, the transfer verdict, SHAP space, disclaimer."""
+    verdict = (f"Transfer: pooled held-out AUROC {transfer['pooled_auc']:.2f}, min fold AUROC "
+               f"{transfer['min_fold_auc']:.2f}"
+               + (" / cluster-cohort confounding detected" if confounded else ""))
     lines = ["mbxai local-explanation results exported from the mbxai web app.",
-             f"Reproduce with: {_cli_command(scheme, model, k)}",
+             f"Reproduce with: {_cli_command(scheme, model, k, explainer, per_cohort)}",
              _data_hint(source),
+             verdict,
              f"SHAP values are in {result.output_space} space (probability for RF, log-odds for the L1-logistic).",
              DISCLAIMER]
     return "\n".join(lines) + "\n"
 
 
-def _build_zip(local: dict, result: LocalResult, source: dict, cohorts: list[Cohort], p: dict) -> bytes:
-    """Write tables/, figures/, config.yaml and README.txt for this run into a zip and return its bytes."""
+def _build_zip(source: dict, cohorts: list[Cohort], p: dict) -> bytes:
+    """Write tables/, figures/, config.yaml and README.txt for this run into a zip and return its bytes.
+
+    The run is re-derived here so the zip matches the mode the user last looked at: the explainer comes
+    from the run params, per_cohort from the PCA page's toggle.
+    """
     key = st.session_state["last_local"]["key"]
+    per_cohort = bool(st.session_state.get("pca_per_cohort", False))
+    explainer = p.get("explainer", "path_dependent")
+    local = common.run_local_cached(key=key, **dict(p, explainer=explainer, per_cohort=per_cohort))
+    result: LocalResult = local["result"]
+    conf = local.get("cluster_confounding")
+    confounded = bool(conf is not None and conf["confounded"])
     recl = st.session_state.get("reclustered") or {}
-    use_recl = recl.get("key") == key and recl.get("clusters") is not None
+    use_recl = (not per_cohort) and recl.get("key") == key and recl.get("clusters") is not None
     eff_k = recl["k"] if use_recl else p["k"]
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -152,18 +175,44 @@ def _build_zip(local: dict, result: LocalResult, source: dict, cohorts: list[Coh
                       "fold": result.fold.to_numpy(), "y": result.y.to_numpy(), "prob": result.prob.to_numpy(),
                       "base_value": result.base_value.to_numpy(), "output": result.output.to_numpy()}
                      ).to_csv(tables / "predictions.tsv", sep="\t", index=False)
-        for pca_key, fname in (("abundance_pca", "abundance_pca.tsv"), ("shap_pca", "shap_pca.tsv")):
-            z = local[pca_key].scores.copy()
-            z["y"] = result.y.reindex(z.index)
-            z["prob"] = result.prob.reindex(z.index)
-            z["cohort"] = result.cohort.reindex(z.index)
-            z.to_csv(tables / fname, sep="\t")
-        clusters = recl["clusters"] if use_recl else local["clusters"]
-        summary = recl["cluster_summary"] if use_recl else local["cluster_summary"]
-        pd.DataFrame({"sample": clusters.index, "cluster": clusters.to_numpy()}) \
-            .to_csv(tables / "clusters.tsv", sep="\t", index=False)
-        summary.to_csv(tables / "cluster_summary.tsv", sep="\t")
-        local["elbow"].to_csv(tables / "elbow.tsv", sep="\t", index_label="k")
+        local["fold_metrics"].to_csv(tables / "fold_metrics.tsv", sep="\t")
+        local["cohort_metrics"].to_csv(tables / "cohort_metrics.tsv", sep="\t")
+
+        def write_pca(run: dict, slug: str = "") -> None:
+            """PCA score tables (with y/prob/cohort) and the side-by-side figure for one PCA run."""
+            suffix = f"_{slug}" if slug else ""
+            for pca_key, stem in (("abundance_pca", "abundance_pca"), ("shap_pca", "shap_pca")):
+                z = run[pca_key].scores.copy()
+                z["y"] = result.y.reindex(z.index)
+                z["prob"] = result.prob.reindex(z.index)
+                z["cohort"] = result.cohort.reindex(z.index)
+                z.to_csv(tables / f"{stem}{suffix}.tsv", sep="\t")
+            labels = result.y.reindex(run["abundance_pca"].scores.index)
+            report.plot_pca_pair(run["abundance_pca"].scores, run["shap_pca"].scores, labels,
+                                 figures / f"pca_shap_vs_abundance{suffix}.png",
+                                 title=f"{p['model']} local explanation" + (f": {slug}" if slug else ""),
+                                 var_abun=tuple(run["abundance_pca"].explained_variance_ratio),
+                                 var_shap=tuple(run["shap_pca"].explained_variance_ratio),
+                                 case_label=cohorts[0].case_label, control_label=cohorts[0].control_label)
+
+        if per_cohort:
+            for name, crun in local["per_cohort_runs"].items():
+                slug = _safe(name)
+                write_pca(crun, slug)
+                pd.DataFrame({"sample": crun["clusters"].index, "cluster": crun["clusters"].to_numpy()}) \
+                    .to_csv(tables / f"clusters_{slug}.tsv", sep="\t", index=False)
+                crun["cluster_summary"].to_csv(tables / f"cluster_summary_{slug}.tsv", sep="\t")
+                crun["elbow"].to_csv(tables / f"elbow_{slug}.tsv", sep="\t", index_label="k")
+        else:
+            write_pca(local)
+            clusters = recl["clusters"] if use_recl else local["clusters"]
+            summary = recl["cluster_summary"] if use_recl else local["cluster_summary"]
+            pd.DataFrame({"sample": clusters.index, "cluster": clusters.to_numpy()}) \
+                .to_csv(tables / "clusters.tsv", sep="\t", index=False)
+            summary.to_csv(tables / "cluster_summary.tsv", sep="\t")
+            local["elbow"].to_csv(tables / "elbow.tsv", sep="\t", index_label="k")
+            if conf is not None:
+                conf["crosstab"].to_csv(tables / "cluster_cohort.tsv", sep="\t")
 
         glob = st.session_state.get("global") or {}
         if glob.get("key") == key:
@@ -173,12 +222,6 @@ def _build_zip(local: dict, result: LocalResult, source: dict, cohorts: list[Coh
         if val.get("key") == key:
             _write_validation_tables(val, tables)
 
-        labels = result.y.reindex(local["abundance_pca"].scores.index)
-        report.plot_pca_pair(local["abundance_pca"].scores, local["shap_pca"].scores, labels,
-                             figures / "pca_shap_vs_abundance.png", title=f"{p['model']} local explanation",
-                             var_abun=tuple(local["abundance_pca"].explained_variance_ratio),
-                             var_shap=tuple(local["shap_pca"].explained_variance_ratio),
-                             case_label=cohorts[0].case_label, control_label=cohorts[0].control_label)
         sid = st.session_state.get("loc_subject")
         if sid not in result.shap.index:
             mask = (local["correct"] & (result.y == 1)).to_numpy()
@@ -189,10 +232,12 @@ def _build_zip(local: dict, result: LocalResult, source: dict, cohorts: list[Coh
         wf = waterfall_frame(result, sid, top_n=p["top_n"])
         report.plot_waterfall(wf, figures / f"waterfall_{_safe(sid)}.png", title=f"SHAP waterfall: {sid}")
 
-        (root / "config.yaml").write_text(_config_text(source, cohorts, p, local["scheme"], eff_k))
+        (root / "config.yaml").write_text(_config_text(source, cohorts, p, local["scheme"], eff_k,
+                                                       explainer, per_cohort))
         if source.get("kind") == "upload":
             _copy_upload_tables(source, root)
-        (root / "README.txt").write_text(_readme_text(source, result, local["scheme"], p["model"], eff_k))
+        (root / "README.txt").write_text(_readme_text(source, result, local["scheme"], p["model"], eff_k,
+                                                      explainer, per_cohort, local["transfer"], confounded))
 
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -209,9 +254,6 @@ if not run or run.get("key") != key:
             "those results.")
     st.stop()
 
-with st.spinner("Fetching the cached local run…"):
-    local = common.run_local_cached(key=run["key"], **run["params"])
-result = local["result"]
 source = st.session_state.get("data_source") or {}
 cohorts = common.get_cohorts()
 p = run["params"]
@@ -223,7 +265,7 @@ st.caption(f"SHAP values in this zip are in {common.output_space(p['model'])} sp
 
 if st.button("Prepare download", key="prep_download"):
     with st.spinner("Building the zip…"):
-        st.session_state["zip_bytes"] = _build_zip(local, result, source, cohorts, p)
+        st.session_state["zip_bytes"] = _build_zip(source, cohorts, p)
 
 zip_bytes = st.session_state.get("zip_bytes")
 if zip_bytes is not None:

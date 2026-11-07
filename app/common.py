@@ -22,7 +22,7 @@ if str(APP_DIR) not in sys.path:
 
 from mbxai import service  # noqa: E402
 from mbxai.io import Cohort  # noqa: E402
-from mbxai.local import cluster_cases, cluster_stability, describe_clusters  # noqa: E402
+from mbxai.local import LocalResult, cluster_cases, cluster_stability, describe_clusters  # noqa: E402
 
 ROOT = APP_DIR.parent
 
@@ -110,29 +110,48 @@ def run_global_cached(key: str, model: str, top_k: int) -> dict:
 
 @st.cache_data(show_spinner=False)
 def run_local_cached(key: str, model: str, scheme: str, n_splits: int, seed: int, k: int, top_n: int,
-                     n_boot: int, correct_only: bool, n_estimators: int | None) -> dict:
+                     n_boot: int, correct_only: bool, n_estimators: int | None,
+                     explainer: str = "path_dependent", per_cohort: bool = False) -> dict:
     """service.run_local, cached on data fingerprint + parameters.
 
     n_estimators=None omits the kwarg so make_model's default (500) applies; the app default is 300.
+    per_cohort=True additionally recomputes PCA and clustering within each cohort (see run_local),
+    under a separate cache key.
     """
     model_kw: dict = {"min_prevalence": _MIN_PREVALENCE, "transform": _TRANSFORM, "n_jobs": -1}
     if n_estimators is not None:
         model_kw["n_estimators"] = n_estimators
     return service.run_local(_cohorts_for(key), model, scheme=scheme, n_splits=n_splits, seed=seed, k=k,
-                             top_n=top_n, n_boot=n_boot, correct_only=correct_only, **model_kw)
+                             top_n=top_n, n_boot=n_boot, correct_only=correct_only, explainer=explainer,
+                             per_cohort=per_cohort, **model_kw)
 
 
 @st.cache_data(show_spinner=False)
 def recluster_cached(key: str, model: str, scheme: str, n_splits: int, seed: int, correct_only: bool, k: int,
-                     top_n: int, n_estimators: int | None) -> dict:
+                     top_n: int, n_estimators: int | None, run_k: int, explainer: str = "path_dependent",
+                     per_cohort: bool = False) -> dict:
     """Re-run only the clustering steps for a different k, reusing the cached local run for everything else.
 
-    The run_local_cached arguments must match the Local page's exactly so the cache is hit.
+    The run_local_cached arguments must match the Local page's exactly so the cache is hit; `run_k` is
+    the run's ORIGINAL k, because passing the page's k here would change the cache key and recompute the
+    whole run (held-out SHAP included). Pooled mode returns the re-clustered result for the pooled SHAP
+    PCA; per_cohort=True returns {cohort: {clusters, cluster_summary, cluster_stability}} re-clustered
+    within each cohort.
     """
-    local = run_local_cached(key, model, scheme, n_splits=n_splits, seed=seed, k=k, top_n=top_n, n_boot=50,
-                             correct_only=correct_only, n_estimators=n_estimators)
-    spca = local["shap_pca"]
-    case_mask = local["case_mask"]
-    clusters = cluster_cases(spca.scores, case_mask, k=k, seed=seed)
-    return {"clusters": clusters, "cluster_summary": describe_clusters(local["result"], clusters, top_n=top_n),
-            "cluster_stability": cluster_stability(spca.scores, case_mask, k=k, n_boot=50, seed=seed)}
+    local = run_local_cached(key, model, scheme, n_splits=n_splits, seed=seed, k=run_k, top_n=top_n,
+                             n_boot=50, correct_only=correct_only, n_estimators=n_estimators,
+                             explainer=explainer, per_cohort=per_cohort)
+    if per_cohort:
+        return {name: _recluster_one(local["result"], run["shap_pca"].scores, run["case_mask"], k=k,
+                                     top_n=top_n, seed=seed)
+                for name, run in local["per_cohort_runs"].items()}
+    return _recluster_one(local["result"], local["shap_pca"].scores, local["case_mask"], k=k, top_n=top_n,
+                          seed=seed)
+
+
+def _recluster_one(result: LocalResult, scores: pd.DataFrame, case_mask: pd.Series, k: int, top_n: int,
+                   seed: int) -> dict:
+    """The clustering steps for one SHAP-PCA score matrix: labels, per-cluster summary, bootstrap stability."""
+    clusters = cluster_cases(scores, case_mask, k=k, seed=seed)
+    return {"clusters": clusters, "cluster_summary": describe_clusters(result, clusters, top_n=top_n),
+            "cluster_stability": cluster_stability(scores, case_mask, k=k, n_boot=50, seed=seed)}

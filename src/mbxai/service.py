@@ -24,12 +24,16 @@ from .local import (
     PCAResult,
     abundance_pca,
     cluster_cases,
+    cluster_cohort_association,
     cluster_stability,
+    cohort_metrics,
     correctly_predicted,
     describe_clusters,
     elbow_silhouette,
+    fold_metrics,
     held_out_shap,
     shap_pca,
+    transferability,
 )
 from .validate import leave_one_study_out, transfer_matrix, within_cohort_cv
 
@@ -132,28 +136,59 @@ def run_global_explanation(cohorts: list[Cohort], model_name: str, n_splits: int
     return {"importance": importance, "comparison": comparison, "shap": shap}
 
 
+def _per_cohort_run(result: LocalResult, rows: pd.Series, k: int, top_n: int, n_boot: int, seed: int) -> dict:
+    """PCA + clustering on one cohort's correctly predicted samples only; see run_local for the why."""
+    spca: PCAResult = shap_pca(result.shap.loc[rows])
+    apca: PCAResult = abundance_pca(result.X.loc[rows])
+    case_mask = (result.y == 1).loc[rows].reindex(spca.scores.index)
+    clusters = cluster_cases(spca.scores, case_mask, k=k, seed=seed)
+    return {"shap_pca": spca, "abundance_pca": apca, "case_mask": case_mask, "clusters": clusters,
+            "cluster_summary": describe_clusters(result, clusters, top_n=top_n),
+            "cluster_stability": cluster_stability(spca.scores, case_mask, k=k, n_boot=n_boot, seed=seed),
+            "elbow": elbow_silhouette(spca.scores.loc[case_mask], seed=seed)}
+
+
 def run_local(cohorts: list[Cohort], model_name: str = "rf", scheme: str = "auto", n_splits: int = 5,
               seed: int = 42, k: int = 4, top_n: int = 10, n_boot: int = 50, correct_only: bool = True,
-              **model_kw) -> dict:
+              explainer: str = "path_dependent", per_cohort: bool = False, **model_kw) -> dict:
     """One local-explanation run: held-out SHAP, PCA (abundance vs SHAP), case clustering, stability.
 
     scheme "auto" resolves to lodo with >= 2 cohorts, oof with a single one. model_kw is forwarded to
     held_out_shap, where make_model kwargs go to make_model and anything else to the classifier step,
     so e.g. n_estimators=300 works. PCA and clustering use the paper's setting: correctly predicted
     subjects only (all subjects when correct_only=False).
+
+    Every run also reports whether the held-out model transfers well enough for its local
+    explanations to mean anything at all (fold_metrics, cohort_metrics, transfer). With
+    per_cohort=True the PCA/clustering runs once per cohort instead of on the pooled matrices:
+    pooled PCA of a non-transferring model can be dominated by the cohort baseline differences, so
+    k-means then finds clusters that separate cohorts rather than disease subgroups (the T2D run
+    where every cluster was one cohort). Clusters are within-cohort by construction in that mode, so
+    "cluster_confounding" is None there.
     """
     resolved = ("lodo" if len(cohorts) >= 2 else "oof") if scheme == "auto" else scheme
     result: LocalResult = held_out_shap(cohorts, model_name, scheme=resolved, n_splits=n_splits, seed=seed,
-                                        **model_kw)
+                                        explainer=explainer, **model_kw)
     correct = correctly_predicted(result) if correct_only else pd.Series(True, index=result.shap.index)
+    res: dict = {"scheme": resolved, "result": result, "correct": correct,
+                 "fold_metrics": fold_metrics(result), "cohort_metrics": cohort_metrics(result),
+                 "transfer": transferability(result), "explainer": explainer, "per_cohort": bool(per_cohort),
+                 "additivity_max_abs_error": float(np.abs(result.base_value + result.shap.sum(axis=1)
+                                                          - result.output).max())}
+    if per_cohort:
+        # correct & (cohort == name) stays on the full sample index: pandas .loc rejects subset masks
+        res["per_cohort_runs"] = {c.name: _per_cohort_run(result, correct & (result.cohort == c.name),
+                                                          k=k, top_n=top_n, n_boot=n_boot, seed=seed)
+                                  for c in cohorts}
+        res["cluster_confounding"] = None
+        return res
     spca: PCAResult = shap_pca(result.shap.loc[correct])
     apca: PCAResult = abundance_pca(result.X.loc[correct])
     case_mask = (result.y == 1).loc[correct].reindex(spca.scores.index)
     clusters = cluster_cases(spca.scores, case_mask, k=k, seed=seed)
-    return {"scheme": resolved, "result": result, "correct": correct, "shap_pca": spca, "abundance_pca": apca,
-            "case_mask": case_mask, "clusters": clusters, "cluster_summary": describe_clusters(result, clusters,
-                                                                                               top_n=top_n),
-            "cluster_stability": cluster_stability(spca.scores, case_mask, k=k, n_boot=n_boot, seed=seed),
-            "elbow": elbow_silhouette(spca.scores.loc[case_mask], seed=seed),
-            "additivity_max_abs_error": float(np.abs(result.base_value + result.shap.sum(axis=1)
-                                                     - result.output).max())}
+    res.update({"shap_pca": spca, "abundance_pca": apca, "case_mask": case_mask, "clusters": clusters,
+                "cluster_summary": describe_clusters(result, clusters, top_n=top_n),
+                "cluster_stability": cluster_stability(spca.scores, case_mask, k=k, n_boot=n_boot, seed=seed),
+                "elbow": elbow_silhouette(spca.scores.loc[case_mask], seed=seed),
+                "cluster_confounding": cluster_cohort_association(result, clusters)})
+    return res
