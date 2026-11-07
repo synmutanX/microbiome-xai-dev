@@ -146,6 +146,37 @@ covariates:                              # optional
 Outputs: `report.html`, `summary.json`, and TSV tables (transfer AUROCs, per-taxon SHAP importance and stability,
 differential abundance, confounder effects).
 
+## Web app: local explanations without writing code
+
+The local-explanation half of the pipeline — per-subject held-out SHAP waterfalls, SHAP-PCA subtyping of
+case subjects — is also available as a no-code Streamlit app, answering the future-work section of
+Rynazal et al. 2023 (accessible local-explanation tooling, applied beyond colorectal cancer):
+
+```bash
+pip install -e ".[app]"
+streamlit run app/streamlit_app.py
+```
+
+Load the offline simulated demo, the public MLRepo datasets (T2D, cirrhosis) or your own tables; every page
+runs the same leakage-free service layer as the CLI, states the SHAP output space (probability for RF,
+log-odds for the L1-logistic), and a results download packages the tables, figures and a `config.yaml` that
+reproduces the run with `mbxai local`. For other diseases, export any condition from curatedMetagenomicData
+(`Rscript scripts/export_curatedMetagenomicData.R data/cmd_ibd IBD`) and load it, or pick it in the
+curatedMetagenomicData tab.
+
+With Docker:
+
+```bash
+docker build -t mbxai-app .
+docker run -p 8501:8501 mbxai-app
+```
+
+![Local explanation page](docs/images/webapp_local.png)
+
+*Research use only — not a diagnostic. SHAP explains the model, not the biology.*
+
+The web app was developed with AI-assisted coding.
+
 ## Data and privacy
 
 This repository contains **code only**. All example data are public and downloaded at run time from their original

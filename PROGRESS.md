@@ -44,4 +44,11 @@ One short entry per milestone: what was done, commit hash, quality-gate status.
   Docker absent on this machine: image assembled with Apptainer (pull python:3.12-slim → sandbox →
   fakeroot RUN steps → `apptainer build --fakeroot mbxai-app.sif sandbox/`, 277 MB) — the in-image
   `streamlit run` served `/_stcore/health` = ok and `import mbxai` works; the SIF lives in /tmp (never
-  committed). Gate green (ruff incl. app, 48 tests in 81 s, safety 65 files). Commit: (hash after commit)
+  committed). Gate green (ruff incl. app, 48 tests in 81 s, safety 65 files). Commit: b03297b
+
+- [M6] README gains a "Web app" section (run locally, run with Docker, screenshot placeholder
+  docs/images/webapp_local.png for Sofyan to add, the future-work link to Rynazal et al. 2023, the
+  AI-assisted-coding authorship note, the research-use disclaimer); MORNING_REPORT.md finished.
+  Final gate green on the full acceptance sequence: `uv pip install -e ".[dev,app]"`, ruff
+  (src/tests/scripts/app), pytest 48 passed, public safety, `mbxai simulate && mbxai local
+  configs/simulated.yaml`, streamlit server health ok. Commit: (hash after commit)
