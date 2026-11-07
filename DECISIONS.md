@@ -17,3 +17,14 @@ Ambiguities resolved overnight, one line each: `- [M#] decision | alternatives c
 - [M2] `mbxai local --scheme` defaults to `auto`: LODO when the config has ≥ 2 cohorts, OOF for a single cohort
   | hard default `lodo` (SPEC literal) | SPEC M4 requires `mbxai local configs/cirrhosis_china.yaml` (one cohort)
   to work without extra flags; `lodo`/`oof` remain explicit choices.
+- [M2] Uploaded CSV/CSV.gz tables are converted once into temp TSVs for `load_table` (textually lossless,
+  dtype=str) | editing `load_table` to accept a separator argument | `load_table` is an existing public
+  function whose signature/behaviour must not change.
+- [M2] `mbxai local --scheme` default `auto`, `download_mlrepo` moved into service.py with `cmd_fetch`
+  keeping its clean `sys.exit` one-line error | propagating the ValueError to the CLI surface | M4 needs
+  single-cohort configs to work unflagged; the CLI UX stays identical to `main`.
+- [M2] `n_estimators` (and any non-make_model kwarg) only reaches local-explanation runs via
+  `held_out_shap`'s `set_params` hook; `run_validation` / `run_global_explanation` forward only
+  make_model kwargs (min_prevalence, transform, n_jobs) | changing `make_model` or `within_cohort_cv`
+  to accept classifier hyper-parameters | public signatures must not change; the app's tree-count
+  control targets the expensive SHAP runs, and SPEC's validation page exposes only model/repeats/prevalence.

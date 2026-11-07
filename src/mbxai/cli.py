@@ -1,4 +1,4 @@
-"""Command-line interface: `mbxai run`, `mbxai fetch-mlrepo`, `mbxai simulate`."""
+"""Command-line interface: `mbxai run`, `mbxai local`, `mbxai fetch-mlrepo`, `mbxai simulate`."""
 
 from __future__ import annotations
 
@@ -6,10 +6,10 @@ import argparse
 import json
 import logging
 import sys
-import urllib.request
 import warnings
 from pathlib import Path
 
+import pandas as pd
 import yaml
 
 from . import __version__
@@ -35,19 +35,72 @@ def cmd_run(a):
 
 
 def cmd_fetch(a):
-    out = Path(a.out)
-    for ds in a.datasets:
-        if ds not in MLREPO_FILES:
-            sys.exit(f"unknown dataset {ds}; choose from {sorted(MLREPO_FILES)}")
-        (out / ds).mkdir(parents=True, exist_ok=True)
-        for f in MLREPO_FILES[ds]:
-            dest = out / ds / f
-            if dest.exists() and dest.stat().st_size > 0:
-                continue
-            url = f"{MLREPO_RAW}/{ds}/{f}"
-            print(f"downloading {url}")
-            urllib.request.urlretrieve(url, dest)
+    from .service import download_mlrepo
+
+    try:
+        out = download_mlrepo(a.datasets, a.out)
+    except ValueError as err:      # keep the CLI's clean one-line error, as before the refactor
+        sys.exit(str(err))
     print(f"MLRepo data (commit {MLREPO_COMMIT[:7]}) in {out}")
+
+
+def cmd_local(a):
+    from . import report as rp
+    from . import service
+    from .local import waterfall_frame
+
+    config = yaml.safe_load(Path(a.config).read_text())
+    model_kw = {"min_prevalence": config.get("min_prevalence", 0.1), "transform": config.get("transform", "log"),
+                "n_jobs": config.get("n_jobs", -1)}
+    cohorts = service.load_cohorts_from_config(config, a.data_root)
+    out = Path(a.out)
+    (out / "tables").mkdir(parents=True, exist_ok=True)
+    (out / "figures").mkdir(parents=True, exist_ok=True)
+    res = service.run_local(cohorts, model_name=a.model, scheme=a.scheme, k=a.k, top_n=a.top_n,
+                            seed=config.get("seed", 42), **model_kw)
+    result = res["result"]
+
+    result.shap.to_csv(out / "tables" / "local_shap.tsv", sep="\t")
+    pd.DataFrame({"sample": result.shap.index, "cohort": result.cohort.to_numpy(), "fold": result.fold.to_numpy(),
+                  "y": result.y.to_numpy(), "prob": result.prob.to_numpy(),
+                  "base_value": result.base_value.to_numpy(), "output": result.output.to_numpy()}
+                 ).to_csv(out / "tables" / "predictions.tsv", sep="\t", index=False)
+    for key, fname in (("abundance_pca", "abundance_pca.tsv"), ("shap_pca", "shap_pca.tsv")):
+        z = res[key].scores.copy()
+        z["y"] = result.y.reindex(z.index)
+        z["prob"] = result.prob.reindex(z.index)
+        z["cohort"] = result.cohort.reindex(z.index)
+        z.to_csv(out / "tables" / fname, sep="\t")
+    pd.DataFrame({"sample": res["clusters"].index, "cluster": res["clusters"].to_numpy()}) \
+        .to_csv(out / "tables" / "clusters.tsv", sep="\t", index=False)
+    res["cluster_summary"].to_csv(out / "tables" / "cluster_summary.tsv", sep="\t")
+
+    labels = result.y.reindex(res["abundance_pca"].scores.index)
+    rp.plot_pca_pair(res["abundance_pca"].scores, res["shap_pca"].scores, labels,
+                     out / "figures" / "pca_shap_vs_abundance.png",
+                     title=f"{a.model} local explanation", var_abun=tuple(res["abundance_pca"].explained_variance_ratio),
+                     var_shap=tuple(res["shap_pca"].explained_variance_ratio), case_label=cohorts[0].case_label,
+                     control_label=cohorts[0].control_label)
+    # deterministic example: best correctly predicted case, else the overall best case
+    mask = (res["correct"] & (result.y == 1)).to_numpy()
+    candidates = result.prob.index[mask]
+    if not len(candidates):
+        candidates = result.prob.index[(result.y == 1).to_numpy()]
+    sid = result.prob.loc[candidates].idxmax()
+    wf = waterfall_frame(result, sid, top_n=a.top_n)
+    rp.plot_waterfall(wf, out / "figures" / "waterfall_example.png", title=f"SHAP waterfall: {sid}")
+
+    summary = {"title": config.get("title", "Local explanations"), "model": a.model, "scheme": res["scheme"],
+               "output_space": result.output_space, "n_samples": int(len(result.shap)),
+               "cohorts": [c.summary() for c in cohorts], "n_correct": int(res["correct"].sum()), "k": a.k,
+               "cluster_stability": res["cluster_stability"],
+               "shap_pca_explained_variance_ratio": res["shap_pca"].explained_variance_ratio.tolist(),
+               "abundance_pca_explained_variance_ratio": res["abundance_pca"].explained_variance_ratio.tolist(),
+               "additivity_max_abs_error": res["additivity_max_abs_error"], "waterfall_sample": sid}
+    (out / "local_summary.json").write_text(json.dumps(summary, indent=2))
+    print(json.dumps({"out": str(out), "scheme": res["scheme"], "output_space": result.output_space,
+                      "additivity_max_abs_error": round(res["additivity_max_abs_error"], 6),
+                      "n_samples": int(len(result.shap))}, indent=2))
 
 
 def cmd_simulate(a):
@@ -68,6 +121,17 @@ def main(argv=None):
     r.add_argument("--out", default="results")
     r.add_argument("--data-root", default=".", help="paths in the config are relative to this directory")
     r.set_defaults(func=cmd_run)
+
+    l = sub.add_parser("local", help="held-out SHAP, PCA, case clustering and waterfalls from a YAML config")
+    l.add_argument("config")
+    l.add_argument("--out", default="results/local")
+    l.add_argument("--scheme", choices=["auto", "lodo", "oof"], default="auto",
+                   help="auto = lodo with >= 2 cohorts, oof with a single one")
+    l.add_argument("--model", choices=["rf", "lasso"], default="rf", help="model used for held-out SHAP")
+    l.add_argument("--k", type=int, default=4, help="number of case clusters")
+    l.add_argument("--top-n", type=int, default=10, help="taxa per waterfall")
+    l.add_argument("--data-root", default=".", help="paths in the config are relative to this directory")
+    l.set_defaults(func=cmd_local)
 
     f = sub.add_parser("fetch-mlrepo", help="download public datasets from the Microbiome Learning Repo")
     f.add_argument("--out", default="data/mlrepo")
