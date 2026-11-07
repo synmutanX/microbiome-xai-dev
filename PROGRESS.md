@@ -87,4 +87,4 @@ One short entry per milestone: what was done, commit hash, quality-gate status.
   line + Docker COPY/.dockerignore entry — server log confirms the usage-statistics banner is gone.
   Tests: new axis-range test (SHAP panel range = SHAP score range, 100x different from abundance) +
   zero-count waterfall unit test; waterfall integration test updated. Gate green: ruff clean, 69 tests
-  in 93 s, safety 67 files. Commit: (hash after commit)
+  in 93 s, safety 67 files. Commit: baea7ea
