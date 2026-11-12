@@ -16,6 +16,7 @@ if str(APP_DIR) not in sys.path:
 
 import common  # noqa: E402
 import nav  # noqa: E402
+from i18n import t  # noqa: E402
 
 from mbxai import service  # noqa: E402
 
@@ -43,71 +44,61 @@ def _load_cmd(choice: str, export_dir: str) -> None:
     cfg_path = ROOT / "configs" / _CMD_CONFIGS[short]
     try:
         config = yaml.safe_load(cfg_path.read_text())
-        with st.spinner("Loading cohorts…"):
+        with st.spinner(t("common.spinner_loading")):
             cohorts = service.load_cohorts_from_config(config, data_root=export_dir)
     except (OSError, ValueError, KeyError) as e:
-        st.error(f"Could not load the export: {e} — check the export directory, the study names in "
-                 "studies.tsv, and the metadata columns")
+        st.error(t("data.err_cmd", e=e))
         return
     common.set_cohorts(cohorts, {"kind": "config", "label": _CMD_LABELS[short], "config_path": str(cfg_path),
                                  "data_root": export_dir})
-    st.success(f"Loaded {len(cohorts)} cohorts with {sum(c.n for c in cohorts)} samples.")
+    st.success(t("common.loaded", n=len(cohorts), m=sum(c.n for c in cohorts)))
 
 
-st.title("Data")
-st.caption("Load demo data, a public dataset, a curatedMetagenomicData export, or your own tables.")
+st.title(t("data.title"))
+st.caption(t("data.caption"))
 
-demo_tab, public_tab, upload_tab = st.tabs(["Demo (offline)", "Public datasets", "Upload"])
+demo_tab, public_tab, upload_tab = st.tabs([t("data.tab_demo"), t("data.tab_public"), t("data.tab_upload")])
 
 with demo_tab:
-    st.markdown("Offline simulated data — three cohorts with a shared signal and a drug confounder; "
-                "works with no network.")
-    if st.button("Load demo data", key="load_demo"):
+    st.markdown(t("data.demo_desc"))
+    if st.button(t("data.load_demo"), key="load_demo"):
         common.load_demo()
 
 with public_tab:
-    st.markdown(
-        "Two public shotgun datasets from the Microbiome Learning Repo (Vangay et al. 2019, *GigaScience*); "
-        f"~4 MB download, cached outside the repo in `{CACHE}`."
-    )
+    st.markdown(t("data.public_desc", cache=CACHE))
     left, right = st.columns(2)
-    if left.button("Download & load T2D (Sweden + China)", key="load_t2d"):
+    if left.button(t("data.load_t2d"), key="load_t2d"):
         common.load_public_example(["karlsson", "qin2012"], ROOT / "configs" / "t2d_sweden_china.yaml")
-    if right.button("Download & load cirrhosis (China)", key="load_cirrhosis"):
+    if right.button(t("data.load_cirrhosis"), key="load_cirrhosis"):
         common.load_public_example(["qin2014"], ROOT / "configs" / "cirrhosis_china.yaml")
 
-    with st.expander("curatedMetagenomicData (CRC / IBD)", expanded=False):
-        st.markdown(
-            "Cross-country CRC / IBD cohorts from curatedMetagenomicData. This needs a one-off export with "
-            "R + Bioconductor (~1 GB download); run one of these commands once, then load the export here:"
-        )
+    with st.expander(t("data.cmd_expander"), expanded=False):
+        st.markdown(t("data.cmd_desc"))
         st.code(
             "Rscript scripts/export_curatedMetagenomicData.R data/cmd_crc\n"
             "Rscript scripts/export_curatedMetagenomicData.R data/cmd_ibd IBD",
             language="bash",
         )
-        choice = st.selectbox("Dataset", ["CRC (colorectal cancer)", "IBD (inflammatory bowel disease)"],
-                              key="cmd_choice")
-        export_dir = st.text_input("Export directory (contains relative_abundance.tsv and metadata.tsv)",
-                                   value="data/cmd_crc", key="cmd_dir")
-        if st.button("Load curatedMetagenomicData export", key="load_cmd"):
+        choice = st.selectbox(t("data.cmd_dataset"), ["CRC (colorectal cancer)", "IBD (inflammatory bowel disease)"],
+                              key="cmd_choice",
+                              format_func=lambda v: t("data.cmd_crc") if v.startswith("CRC") else t("data.cmd_ibd"))
+        export_dir = st.text_input(t("data.cmd_dir"), value="data/cmd_crc", key="cmd_dir")
+        if st.button(t("data.cmd_load"), key="load_cmd"):
             _load_cmd(choice, export_dir.strip())
 
 with upload_tab:
-    st.markdown("A relative-abundance table (taxa × samples or samples × taxa) plus a metadata table with one "
-                "row per sample (TSV or CSV).")
-    up_ab = st.file_uploader("Abundance table (TSV/CSV)", key="up_abundance")
-    up_meta = st.file_uploader("Metadata table (TSV/CSV)", key="up_metadata")
-    taxa_rows = st.toggle("Taxa are rows (taxa × samples)", value=True, key="up_taxa_rows")
-    sample_col = st.text_input("Sample column", value="sample_id", key="up_sample_col")
-    label_col = st.text_input("Label column", value="study_condition", key="up_label_col")
-    case_values = st.text_input("Case values (comma separated)", value="case", key="up_case_values")
-    control_values = st.text_input("Control values (comma separated)", value="control", key="up_control_values")
-    cohort_col = st.text_input("Cohort/study column (optional, empty = single cohort; enables "
-                               "leave-one-dataset-out)", value="", key="up_cohort_col")
-    if st.button("Load uploaded data", key="load_upload"):
+    st.markdown(t("data.upload_desc"))
+    up_ab = st.file_uploader(t("data.up_abundance"), key="up_abundance")
+    up_meta = st.file_uploader(t("data.up_metadata"), key="up_metadata")
+    taxa_rows = st.toggle(t("data.up_taxa_rows"), value=True, key="up_taxa_rows")
+    sample_col = st.text_input(t("data.up_sample_col"), value="sample_id", key="up_sample_col")
+    label_col = st.text_input(t("data.up_label_col"), value="study_condition", key="up_label_col")
+    case_values = st.text_input(t("data.up_case_values"), value="case", key="up_case_values")
+    control_values = st.text_input(t("data.up_control_values"), value="control", key="up_control_values")
+    cohort_col = st.text_input(t("data.up_cohort_col"), value="", key="up_cohort_col")
+    if st.button(t("data.load_upload"), key="load_upload"):
         if up_ab is None or up_meta is None:
-            st.error("Upload both the abundance and the metadata table.")
+            st.error(t("data.err_both"))
         else:
             try:
                 # SPEC: a new upload deletes the previous per-session temp dir first (fresh_work_dir does
@@ -122,7 +113,7 @@ with upload_tab:
                     _values(case_values), _values(control_values), cohort_col=cohort_col.strip() or None,
                     samples_as_rows=not taxa_rows)
             except ValueError as e:
-                st.error(f"Could not load the upload: {e}")
+                st.error(t("data.err_upload", e=e))
             else:
                 common.set_cohorts(cohorts, {"kind": "upload", "label": f"Upload: {up_ab.name}",
                                              "abundance": ab_path.name, "metadata": meta_path.name,
@@ -132,26 +123,25 @@ with upload_tab:
                                              "control_values": _values(control_values),
                                              "cohort_column": cohort_col.strip() or None,
                                              "samples_as_rows": not taxa_rows})
-                st.success(f"Loaded {len(cohorts)} cohorts with {sum(c.n for c in cohorts)} samples.")
+                st.success(t("common.loaded", n=len(cohorts), m=sum(c.n for c in cohorts)))
 
 cohorts = common.get_cohorts()
 if cohorts is not None:
     st.divider()
-    st.subheader("Cohort summary")
+    st.subheader(t("data.summary_title"))
     summaries = [c.summary() for c in cohorts]
     m_cohorts, m_samples, m_cases, m_controls = st.columns(4)
-    m_cohorts.metric("Cohorts", len(cohorts))
-    m_samples.metric("Samples", sum(s["n"] for s in summaries))
-    m_cases.metric("Cases", sum(s["cases"] for s in summaries))
-    m_controls.metric("Controls", sum(s["controls"] for s in summaries))
+    m_cohorts.metric(t("data.metric_cohorts"), len(cohorts))
+    m_samples.metric(t("data.metric_samples"), sum(s["n"] for s in summaries))
+    m_cases.metric(t("data.metric_cases"), sum(s["cases"] for s in summaries))
+    m_controls.metric(t("data.metric_controls"), sum(s["controls"] for s in summaries))
     offenders = [c for c in cohorts if c.y.sum() < 10 or (1 - c.y).sum() < 10]
     for c in offenders:
-        st.error(f"Cohort {c.name}: only {int(c.y.sum())} cases / {int((1 - c.y).sum())} controls — "
-                 "need at least 10 of each")
+        st.error(t("data.err_min", name=c.name, cases=int(c.y.sum()), controls=int((1 - c.y).sum())))
     if not offenders:
-        st.success("All cohorts have at least 10 cases and 10 controls.")
+        st.success(t("data.ok_min"))
     common.warn_if_big(cohorts)
-    with st.expander("Show cohort summary table"):
+    with st.expander(t("data.show_summary")):
         st.dataframe(pd.DataFrame(summaries).set_index("cohort"))
 
 nav.next_step_button(Path(__file__).name)

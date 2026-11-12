@@ -22,6 +22,8 @@ APP_DIR = Path(__file__).resolve().parent
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))  # lets `streamlit run` and AppTest both import this module
 
+from i18n import t  # noqa: E402
+
 from mbxai import service  # noqa: E402
 from mbxai.io import Cohort  # noqa: E402
 from mbxai.local import LocalResult, cluster_cases, cluster_stability, describe_clusters  # noqa: E402
@@ -87,7 +89,7 @@ def warn_if_big(cohorts: list[Cohort]) -> None:
     """Warn when the loaded data is large enough that runs may take minutes."""
     n = sum(c.n for c in cohorts)
     if n > 2000:
-        st.warning(f"{n} samples across {len(cohorts)} cohorts — runs may take several minutes.")
+        st.warning(t("data.big_warning", n=n, m=len(cohorts)))
 
 
 def _cohorts_for(key: str) -> list[Cohort]:
@@ -163,43 +165,11 @@ def _recluster_one(result: LocalResult, scores: pd.DataFrame, case_mask: pd.Seri
             "cluster_stability": cluster_stability(scores, case_mask, k=k, n_boot=50, seed=seed)}
 
 
-# 'How to read this chart' texts (SPEC_UI M10.4): 2-4 plain sentences, jargon only with a glossary
-# link. One place so every chart is explained the same way.
-HOW_TO_READ: dict[str, str] = {
-    "roc": ("Each curve shows one cohort: how the model trades false alarms for true catches as the "
-            "decision threshold moves. Closer to the top-left corner is better; the dashed line is "
-            "random guessing. The number in the legend is the AUROC — the area under the curve."),
-    "transfer": ("Each cell is an AUROC: the model was trained on the row's cohort and tested on the "
-                 "column's cohort. Strong diagonal cells mean the model works within a cohort; weak "
-                 "off-diagonal cells mean it does not transfer between cohorts."),
-    "importance": ("Each bar is one taxon; longer bars had more influence on the model's predictions, "
-                   "averaged over all subjects. The colour shows whether the taxon is typically more "
-                   "abundant in cases or in controls (grey = unclear). This describes what the model "
-                   "uses, not what causes the disease."),
-    "waterfall": ("Read top to bottom: the model starts from the base value (its average prediction) and "
-                  "each taxon pushes the prediction up (red) or down (blue). The bottom bar is the "
-                  "model's final output for this subject. Only this subject's biggest pushes are shown; "
-                  "the rest are pooled."),
-    "pca": ("Each dot is one subject. Left: samples placed by their raw (log) abundances; right: the same "
-            "subjects placed by their SHAP values. Red circles are cases, blue crosses are controls. "
-            "The arrows are loadings — taxa that pull samples along the axes. If the dots separate "
-            "mostly by cohort rather than by case/control, trust the map less."),
-    "elbow": ("The line (left axis) is inertia: how tight the clusters are — smaller is tighter, but it "
-              "always drops as k grows. The second line (right axis) is the silhouette score: how "
-              "well separated the k subgroups are, 1 is best. A good k has a high silhouette where "
-              "adding more clusters gains little."),
-    "clusters": ("Each dot is a case subject, coloured by its subgroup from k-means on the SHAP map; "
-                 "grey dots are controls shown for reference. The table lists the taxa that "
-                 "characterise each subgroup. Subgroups describe how the model behaves, not disease "
-                 "subtypes."),
-}
-
-
 def how_to_read(key: str) -> None:
     """The 'How to read this chart' expander under a chart, with a link to the Glossary page."""
-    with st.expander("How to read this chart"):
-        st.markdown(HOW_TO_READ[key])
-        st.page_link("pages/8_Glossary.py", label="Open the Glossary", icon=":material/book:")
+    with st.expander(t("howto.label")):
+        st.markdown(t(f"howto.{key}"))
+        st.page_link("pages/8_Glossary.py", label=t("howto.glossary_link"), icon=":material/book:")
 
 
 def demo_config() -> dict:
@@ -219,12 +189,12 @@ def demo_config() -> dict:
 
 def load_demo() -> None:
     """Simulate the offline demo cohorts and register them (used by the Home and Data pages)."""
-    with st.spinner("Simulating demo data (offline)…"):
+    with st.spinner(t("common.spinner_demo")):
         work = fresh_work_dir()
         simulate(work)
         cohorts = service.load_cohorts_from_config(demo_config(), data_root=work)
     set_cohorts(cohorts, {"kind": "demo", "label": "Demo (simulated, three cohorts)"})
-    st.success(f"Loaded {len(cohorts)} cohorts with {sum(c.n for c in cohorts)} samples.")
+    st.success(t("common.loaded", n=len(cohorts), m=sum(c.n for c in cohorts)))
 
 
 def load_public_example(datasets: list[str], config_path: Path) -> bool:
@@ -234,16 +204,16 @@ def load_public_example(datasets: list[str], config_path: Path) -> bool:
     "Try an example" button and the Data page's public loaders share this flow.
     """
     try:
-        with st.spinner(f"Downloading {', '.join(datasets)} (~4 MB)…"):
+        with st.spinner(t("common.spinner_download", names=", ".join(datasets))):
             service.download_mlrepo(datasets, CACHE / "data" / "mlrepo")
         config = yaml.safe_load(config_path.read_text())
-        with st.spinner("Loading cohorts…"):
+        with st.spinner(t("common.spinner_loading")):
             cohorts = service.load_cohorts_from_config(config, data_root=CACHE)
     except (urllib.error.URLError, OSError, ValueError) as e:
-        st.error(f"Could not load the dataset: {e}")
+        st.error(t("common.err_dataset", e=e))
         return False
     label = "T2D: Sweden + China (MLRepo)" if "t2d" in config_path.name else "Cirrhosis: China (MLRepo)"
     set_cohorts(cohorts, {"kind": "mlrepo", "label": label, "config_path": str(config_path),
                           "data_root": str(CACHE)})
-    st.success(f"Loaded {len(cohorts)} cohorts with {sum(c.n for c in cohorts)} samples.")
+    st.success(t("common.loaded", n=len(cohorts), m=sum(c.n for c in cohorts)))
     return True

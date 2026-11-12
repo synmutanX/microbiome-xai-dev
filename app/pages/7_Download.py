@@ -19,6 +19,7 @@ if str(APP_DIR) not in sys.path:
 
 import common  # noqa: E402
 import nav  # noqa: E402
+from i18n import t  # noqa: E402
 
 from mbxai import report  # noqa: E402
 from mbxai.io import Cohort  # noqa: E402
@@ -251,28 +252,26 @@ def _build_zip(source: dict, cohorts: list[Cohort], p: dict) -> bytes:
 run = st.session_state.get("last_local")
 key = common.fingerprint()
 if not run or run.get("key") != key:
-    st.info("Run a held-out explanation on the **Local explanation** page first — the download contains "
-            "those results.")
+    st.info(t("dl.no_run"))
     st.stop()
 
 source = st.session_state.get("data_source") or {}
 cohorts = common.get_cohorts()
 p = run["params"]
 
-st.title("Download")
-st.markdown("Every table as TSV (`tables/`), the two paper figures as PNG (`figures/`), and a `config.yaml` "
-            "+ `README.txt` that reproduce this run with the `mbxai local` CLI.")
-st.caption(f"SHAP values in this zip are in {common.output_space(p['model'])} space.")
+st.title(t("dl.title"))
+st.markdown(t("dl.intro"))
+st.caption(t("dl.space_caption", space=common.output_space(p["model"])))
 
-if st.button("Prepare download", key="prep_download"):
-    with st.spinner("Building the zip…"):
+if st.button(t("dl.prepare"), key="prep_download"):
+    with st.spinner(t("dl.spinner")):
         st.session_state["zip_bytes"] = _build_zip(source, cohorts, p)
 
 zip_bytes = st.session_state.get("zip_bytes")
 if zip_bytes is not None:
-    st.download_button("Download results (zip)", data=zip_bytes, file_name="mbxai_local_results.zip",
+    st.download_button(t("dl.download"), data=zip_bytes, file_name="mbxai_local_results.zip",
                        mime="application/zip")
 else:
-    st.info("Click **Prepare download** to build the zip.")
+    st.info(t("dl.hint"))
 
 nav.next_step_button(Path(__file__).name)

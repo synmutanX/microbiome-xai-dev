@@ -140,3 +140,27 @@ Ambiguities resolved overnight, one line each: `- [M#] decision | alternatives c
 - [M10] Glossary links: "How to read this chart" expanders carry a st.page_link to the Glossary page;
   widget help= tooltips mention the Glossary in words only | clickable links inside help texts |
   Streamlit help strings are plain text and cannot contain links.
+- [M11] Locale files are FLAT YAML (key: text) with English as source and fallback; a key missing
+  from English raises KeyError while other languages fall back to English | nested YAML, silent
+  fallbacks everywhere | flat keys make the identical-key-set + {placeholder} test trivial; typos
+  in t() calls must fail loudly (the suite catches them), but a partial translation can't crash the
+  app.
+- [M11] Language selector stores the CODE (en/ja/id) in st.session_state["lang"] and shows native
+  labels via format_func; initial default from st.context.locale's primary subtag (ja-JP → ja),
+  else English | store displayed labels, parse Accept-Language manually | codes are stable keys;
+  streamlit already resolves the browser locale; native names stay untranslated by convention.
+- [M11] ja.yaml and id.yaml ship in M11 as byte-copies of en.yaml (placeholder header) | only
+  en.yaml in M11 | SPEC M11.2 requires three locale files with identical key sets; the M12 pass
+  replaces the copies with real translations while the consistency tests keep guarding them.
+- [M11] Static no-literals check: flags str literals in positional args and label/help/title/
+  placeholder kwargs of common st.* calls (tabs lists included); exempt: option lists, st.code,
+  file_name/icon kwargs, page_link's path positional; allow-list = the About page's two scientific
+  citations (verbatim in all languages) | full string extraction including f-strings | data values
+  and CLI commands stay English by design; f-strings embed data labels and cannot be told apart
+  mechanically — the AppTest translated-title check covers the rendered surface.
+- [M11] Selectboxes whose option values drive logic (true label / prediction filters, colour mode,
+  CRC/IBD dataset) keep English internal values and translate only the display via format_func |
+  translate the values themselves | keeps _filtered_ids/_colour_mode logic and session-state keys
+  stable while the UI is fully translated.
+- [M11] result.output_space ("probability" / "log-odds") stays untranslated: it is a data-derived
+  technical value from src/mbxai that the SPEC asks to state verbatim in tables, plots and the UI.

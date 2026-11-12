@@ -17,6 +17,7 @@ import common  # noqa: E402
 import nav  # noqa: E402
 import style  # noqa: E402
 import summaries  # noqa: E402
+from i18n import t  # noqa: E402
 
 from mbxai.io import Cohort  # noqa: E402
 from mbxai.local import LocalResult, waterfall_frame  # noqa: E402
@@ -41,6 +42,10 @@ def _filtered_ids(result: LocalResult, correct: pd.Series, picked_cohorts: list[
         ids.append(str(sid))
     return ids
 
+# Internal filter values (compared in _filtered_ids) -> locale keys for their display labels.
+_TRUE_KEYS = {"All": "loc.all", "cases": "loc.cases", "controls": "loc.controls"}
+_PRED_KEYS = {"All": "loc.all", "correct": "loc.correct", "incorrect": "loc.incorrect"}
+
 
 def _default_subject_index(ids: list[str], result: LocalResult, correct: pd.Series) -> int:
     """Index of the previously chosen subject, else the best correct case (CLI rule), else 0."""
@@ -61,13 +66,13 @@ def _waterfall_figure(result: LocalResult, sid: str, top_n: int = 10) -> go.Figu
     fig = go.Figure(go.Waterfall(
         orientation="h",
         measure=["absolute"] + ["relative"] * len(wf) + ["total"],
-        y=["base value"] + list(wf["taxon"]) + ["model output"],
+        y=[t("loc.base_value")] + list(wf["taxon"]) + [t("loc.model_output")],
         x=[wf.attrs["base_value"]] + list(wf["shap"]) + [0],
         increasing={"marker": {"color": style.CASE_COLOR}},
         decreasing={"marker": {"color": style.CONTROL_COLOR}},
         totals={"marker": {"color": style.INK_COLOR}},
     ))
-    fig.update_layout(title=f"SHAP waterfall: {sid}", xaxis_title=result.output_space,
+    fig.update_layout(title=t("loc.chart_title", subject=sid), xaxis_title=result.output_space,
                       height=max(320, 30 * (len(wf) + 2)), margin=dict(t=42, b=10))
     return fig
 
@@ -88,52 +93,47 @@ def _case_label(cohorts: list[Cohort], result: LocalResult, sid: str) -> str:
 
 cohorts = common.get_cohorts()
 if cohorts is None:
-    st.info("Load data on the Data page first.")
+    st.info(t("ui.no_data"))
     st.stop()
 
-st.title("Local explanation")
-st.markdown(
-    "Why did the model call *this* subject a case? Each subject's prediction is broken into per-taxon "
-    "SHAP contributions from a model that did not see it."
-)
+st.title(t("loc.title"))
+st.markdown(t("loc.intro"))
 
 c_model, c_scheme, c_k, c_trees = st.columns(4)
 with c_model:
-    model = st.selectbox("Model", ["rf", "lasso"], key="loc_model")
+    model = st.selectbox(t("ui.model"), ["rf", "lasso"], key="loc_model")
 with c_scheme:
-    scheme = st.selectbox("Scheme", ["auto", "lodo", "oof"], key="loc_scheme")
+    scheme = st.selectbox(t("loc.scheme"), ["auto", "lodo", "oof"], key="loc_scheme")
 with c_k:
-    k = st.number_input("Clusters k", 2, 8, 4, key="loc_k")
+    k = st.number_input(t("loc.k"), 2, 8, 4, key="loc_k")
 with c_trees:
-    trees = st.number_input("RF trees", min_value=50, max_value=1000, value=300, step=50,
-                            key="loc_n_estimators", help="CLI default is 500; lower is faster")
+    trees = st.number_input(t("loc.trees"), min_value=50, max_value=1000, value=300, step=50,
+                            key="loc_n_estimators", help=t("loc.trees_help"))
 c_splits, c_correct, c_explainer = st.columns(3)
 with c_splits:
-    splits = st.number_input("CV splits (oof)", 2, 10, 5, key="loc_splits")
+    splits = st.number_input(t("loc.splits"), 2, 10, 5, key="loc_splits")
 with c_correct:
-    correct_only = st.checkbox("Explain correctly predicted subjects only", value=True, key="loc_correct_only",
-                               help="The paper's default: PCA and subgroups are built on subjects the model "
-                                    "called right")
+    correct_only = st.checkbox(t("loc.correct_only"), value=True, key="loc_correct_only",
+                               help=t("loc.correct_help"))
 with c_explainer:
-    explainer = st.selectbox("SHAP explainer", ["path_dependent", "interventional"], key="loc_explainer",
-                             help="path_dependent: library default (fast). interventional: the paper's "
-                                  "setting — the held-out set is the SHAP background")
+    explainer = st.selectbox(t("loc.explainer"), ["path_dependent", "interventional"], key="loc_explainer",
+                             help=t("loc.explainer_help"))
 
-if st.button("Run held-out explanation", key="loc_run"):
+if st.button(t("loc.run"), key="loc_run"):
     params = {"model": model, "scheme": scheme, "n_splits": int(splits), "seed": 42, "k": int(k),
               "top_n": 10, "n_boot": 50, "correct_only": bool(correct_only), "n_estimators": int(trees),
               "explainer": explainer}
     key = common.fingerprint()
-    with st.spinner("Running held-out SHAP + PCA + clustering (the slow step)…"):
+    with st.spinner(t("loc.spinner")):
         common.run_local_cached(key=key, **params)
     st.session_state["last_local"] = {"key": key, "params": params}
     st.rerun()
 
 run = st.session_state.get("last_local")
 if not run or run["key"] != common.fingerprint():
-    st.info("No run yet — set the options above and click **Run held-out explanation**.")
+    st.info(t("loc.no_run"))
     st.stop()
-with st.spinner("Loading the held-out explanation run…"):
+with st.spinner(t("ui.spinner_loading_run")):
     local = common.run_local_cached(key=run["key"], **run["params"])
 result: LocalResult = local["result"]
 correct: pd.Series = local["correct"]
@@ -141,20 +141,22 @@ correct: pd.Series = local["correct"]
 c_coh, c_true, c_pred, c_sub = st.columns(4)
 with c_coh:
     cohort_names = sorted({str(v) for v in result.cohort.unique()})
-    picked = st.multiselect("Cohort", options=cohort_names, default=cohort_names, key="loc_cohorts")
+    picked = st.multiselect(t("loc.cohort"), options=cohort_names, default=cohort_names, key="loc_cohorts")
 with c_true:
-    true_sel = st.selectbox("True label", ["All", "cases", "controls"], key="loc_true_label")
-with c_pred:
-    pred_sel = st.selectbox("Prediction", ["All", "correct", "incorrect"], key="loc_pred")
+    true_sel = st.selectbox(t("loc.true_label"), ["All", "cases", "controls"], key="loc_true_label",
+                            format_func=lambda v: t(_TRUE_KEYS[v]))
+    pred_sel = st.selectbox(t("loc.pred"), ["All", "correct", "incorrect"], key="loc_pred",
+                            format_func=lambda v: t(_PRED_KEYS[v]))
 ids = _filtered_ids(result, correct, picked, true_sel, pred_sel)
 if not ids:
-    st.warning("No subjects match the current filters.")
+    st.warning(t("loc.no_match"))
     st.stop()
 with c_sub:
-    sid = st.selectbox("Subject", ids, index=_default_subject_index(ids, result, correct), key="loc_subject")
+    sid = st.selectbox(t("loc.subject"), ids, index=_default_subject_index(ids, result, correct),
+                       key="loc_subject")
 
-top_n = st.number_input("Taxa shown", min_value=5, max_value=30, value=10, key="loc_top_n",
-                        help="Top contributing taxa in the waterfall (others pooled into one row)")
+top_n = st.number_input(t("loc.top_n"), min_value=5, max_value=30, value=10, key="loc_top_n",
+                        help=t("loc.top_n_help"))
 
 # plain-language summary first, then the numbers (SPEC_UI M10.5)
 wf = waterfall_frame(result, sid, top_n=int(top_n))
@@ -164,19 +166,16 @@ st.markdown(summaries.local_summary(sid, float(result.prob.loc[sid]), _case_labe
                                     up, down))
 
 c_prob, c_true_lab, c_fold, c_cohort = st.columns(4)
-c_prob.metric("Predicted probability", style.fmt_pct(float(result.prob.loc[sid])))
-c_true_lab.metric("True label", _true_label(cohorts, result, sid))
-c_fold.metric("Held-out fold", str(result.fold.loc[sid]))
-c_cohort.metric("Cohort", str(result.cohort.loc[sid]))
+c_prob.metric(t("loc.metric_prob"), style.fmt_pct(float(result.prob.loc[sid])))
+c_true_lab.metric(t("loc.metric_true"), _true_label(cohorts, result, sid))
+c_fold.metric(t("loc.metric_fold"), str(result.fold.loc[sid]))
+c_cohort.metric(t("loc.metric_cohort"), str(result.cohort.loc[sid]))
 
-st.caption(
-    f"SHAP values are in **{result.output_space}** space — probability for RF, log-odds for the L1-logistic. "
-    "Every subject is explained by a model that did not see it (held-out fold above)."
-)
+st.caption(t("ui.shap_space_held", space=result.output_space))
 
 st.plotly_chart(_waterfall_figure(result, sid, top_n=int(top_n)), use_container_width=True)
 common.how_to_read("waterfall")
-with st.expander("Show waterfall table"):
+with st.expander(t("loc.show_table")):
     tbl = wf.copy().rename(columns={"abundance": "abundance [%]"})
     tbl["abundance [%]"] = (tbl["abundance [%]"] * 100).round(4)
     st.dataframe(tbl[["taxon", "abundance [%]", "shap", "cumulative"]], use_container_width=True)
@@ -184,14 +183,14 @@ with st.expander("Show waterfall table"):
 prev2 = st.session_state.get("loc_subject2")
 if prev2 is not None and prev2 not in ids:
     st.session_state.pop("loc_subject2", None)  # stale comparison: reset to "(none)"
-other = st.selectbox("Compare with… (optional)", [None] + ids, index=0, key="loc_subject2")
+other = st.selectbox(t("loc.compare"), [None] + ids, index=0, key="loc_subject2")
 if other is not None:
     left, right = st.columns(2)
     with left:
         st.plotly_chart(_waterfall_figure(result, sid, top_n=int(top_n)), use_container_width=True)
-        st.caption(f"predicted probability {style.fmt_pct(float(result.prob.loc[sid]))}")
+        st.caption(t("loc.compare_prob", prob=style.fmt_pct(float(result.prob.loc[sid]))))
     with right:
         st.plotly_chart(_waterfall_figure(result, str(other), top_n=int(top_n)), use_container_width=True)
-        st.caption(f"predicted probability {style.fmt_pct(float(result.prob.loc[other]))}")
+        st.caption(t("loc.compare_prob", prob=style.fmt_pct(float(result.prob.loc[other]))))
 
 nav.next_step_button(Path(__file__).name)

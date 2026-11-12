@@ -29,6 +29,7 @@ import common  # noqa: E402
 import nav  # noqa: E402
 import style  # noqa: E402
 import summaries  # noqa: E402
+from i18n import t  # noqa: E402
 
 CASE_COLOR, CONTROL_COLOR, NEUTRAL_COLOR = style.CASE_COLOR, style.CONTROL_COLOR, style.NEUTRAL_COLOR
 INK_COLOR, CLUSTER_PALETTE = style.INK_COLOR, style.CLUSTER_PALETTE
@@ -75,18 +76,19 @@ def _label_values(result: LocalResult, cohorts: list[Cohort],
 def _cluster_values(clusters: pd.Series,
                     score_index: pd.Index) -> tuple[pd.Series, dict[str, str], set[str]]:
     """Case points as "cluster i" categories, controls as grey "control"; only clusters get a legend entry."""
-    names = {int(c): f"cluster {int(c)}" for c in sorted(clusters.unique())}
-    values = pd.Series([names[int(clusters.loc[i])] if i in clusters.index else "control" for i in score_index],
+    names = {int(c): t("pca.cluster_label", i=int(c)) for c in sorted(clusters.unique())}
+    values = pd.Series([names[int(clusters.loc[i])] if i in clusters.index else t("pca.control_label")
+                       for i in score_index],
                        index=score_index)
     colour_of = {names[k]: CLUSTER_PALETTE[j % len(CLUSTER_PALETTE)] for j, k in enumerate(sorted(names))}
-    colour_of["control"] = NEUTRAL_COLOR
+    colour_of[t("pca.control_label")] = NEUTRAL_COLOR
     return values, colour_of, set(names.values())
 
 
 def _meta_values(meta: pd.DataFrame, col: str, score_index: pd.Index) -> pd.Series:
     """Metadata column as string categories with NaN mapped to "missing", aligned to the PCA rows."""
     raw = meta.reindex(score_index)[col] if col in meta.columns else pd.Series(pd.NA, index=score_index)
-    return raw.map(lambda v: "missing" if pd.isna(v) else str(v))
+    return raw.map(lambda v: t("pca.missing_label") if pd.isna(v) else str(v))
 
 
 def _colour_mode(colour_by: str, result: LocalResult, cohorts: list[Cohort], meta: pd.DataFrame,
@@ -110,6 +112,17 @@ def _colour_mode(colour_by: str, result: LocalResult, cohorts: list[Cohort], met
     return None, values, colour_of, set(values.unique())
 
 
+# Internal colour-mode values (compared in code) -> locale keys for their display labels.
+_COLOUR_KEYS = {"true label": "pca.col_true", "predicted probability": "pca.col_prob",
+                "cohort": "pca.col_cohort", "cluster": "pca.col_cluster"}
+
+
+def _colour_label(value: str) -> str:
+    """Display label of a colour-mode value (metadata column names pass through untranslated)."""
+    key = _COLOUR_KEYS.get(value)
+    return t(key) if key else value
+
+
 def _add_points(fig: go.Figure, col: int, pcr: PCAResult, continuous: pd.Series | None,
                 values: pd.Series | None, colour_of: dict[str, str], legend_names: set[str],
                 show_legend: bool) -> None:
@@ -123,7 +136,7 @@ def _add_points(fig: go.Figure, col: int, pcr: PCAResult, continuous: pd.Series 
         fig.add_trace(go.Scatter(x=xs, y=ys, mode="markers", showlegend=False,
                                  marker={"color": continuous, "colorscale": "Viridis", "cmin": 0.0, "cmax": 1.0,
                                          "showscale": show_legend,
-                                         "colorbar": {"title": {"text": "P(case)", "side": "right"}}}),
+                                         "colorbar": {"title": {"text": t("chart.p_case"), "side": "right"}}}),
                       row=1, col=col)
         return
     for name in values.unique():
@@ -206,12 +219,12 @@ def _add_arrows(fig: go.Figure, col: int, pcr: PCAResult, n_arrows: int, lim: fl
 def _elbow_figure(elbow: pd.DataFrame) -> go.Figure:
     """Inertia (left axis) and silhouette (right axis, undefined at k = 1) for each candidate k."""
     fig = go.Figure()
-    fig.add_trace(go.Scatter(x=list(elbow.index), y=elbow["inertia"], mode="lines+markers", name="inertia",
+    fig.add_trace(go.Scatter(x=list(elbow.index), y=elbow["inertia"], mode="lines+markers", name=t("pca.inertia"),
                              marker={"color": CLUSTER_PALETTE[0]}))
-    fig.add_trace(go.Scatter(x=list(elbow.index), y=elbow["silhouette"], mode="lines+markers", name="silhouette",
+    fig.add_trace(go.Scatter(x=list(elbow.index), y=elbow["silhouette"], mode="lines+markers", name=t("pca.silhouette"),
                              yaxis="y2", marker={"color": CLUSTER_PALETTE[1]}))
-    fig.update_layout(xaxis={"title": "k", "dtick": 1}, yaxis={"title": "inertia"},
-                      yaxis2={"overlaying": "y", "side": "right", "title": "silhouette (k ≥ 2)"},
+    fig.update_layout(xaxis={"title": "k", "dtick": 1}, yaxis={"title": t("pca.inertia")},
+                      yaxis2={"overlaying": "y", "side": "right", "title": t("pca.silhouette_axis")},
                       height=380, legend={"orientation": "h"})
     return fig
 
@@ -227,7 +240,7 @@ def _cluster_figure(scores: pd.DataFrame, clusters: pd.Series, k: int, lim: floa
                                  name=label, legendgroup=label, showlegend=label in legend_names,
                                  marker={"color": colour_of[label], "size": 8, "opacity": 0.85,
                                          "symbol": style.marker_for_color(colour_of[label])}))
-    fig.update_layout(title=f"Case clusters on SHAP-PCA (k={k})",
+    fig.update_layout(title=t("pca.cluster_chart_title", k=k),
                       xaxis={"title": "PC1", "range": [-lim, lim]},
                       yaxis={"title": "PC2", "range": [-lim, lim]}, height=460)
     return fig
@@ -251,73 +264,68 @@ def _pca_pair_figure(apca: PCAResult, spca: PCAResult, plan: ColourPlan, n_arrow
     fig.update_yaxes(title_text=f"PC2 ({spca.explained_variance_ratio[1]:.0%})", row=1, col=2)
     _add_arrows(fig, 1, apca, n_arrows, lim_abun)
     _add_arrows(fig, 2, spca, n_arrows, lim_shap)
-    fig.update_layout(height=470, legend={"title": {"text": colour_by}})
+    fig.update_layout(height=470, legend={"title": {"text": _colour_label(colour_by)}})
     return fig
 
 
 def _stability_text(stab: dict) -> str:
     """The bootstrap-stability sentence under a cluster summary."""
-    return (f"**Bootstrap stability (adjusted Rand index over {stab['n_boot']} re-clusterings): "
-            f"mean {style.fmt_dec2(stab['mean_ari'])}, min {style.fmt_dec2(stab['min_ari'])} — 1 = the same "
-            f"clusters every time, 0 = random**")
+    return t("pca.stability_text", n_boot=stab["n_boot"], mean=style.fmt_dec2(stab["mean_ari"]),
+             min=style.fmt_dec2(stab["min_ari"]))
 
 
 cohorts = common.get_cohorts()
 if cohorts is None:
-    st.info("Load data on the Data page first.")
+    st.info(t("ui.no_data"))
     st.stop()
 
 run = st.session_state.get("last_local")
 if run is None or run["key"] != common.fingerprint():
-    st.info("Run a held-out explanation on the **Local explanation** page first.")
+    st.info(t("ui.no_run"))
     st.stop()
 
-with st.spinner("Loading the held-out explanation run…"):
+with st.spinner(t("ui.spinner_loading_run")):
     local = common.run_local_cached(key=run["key"], **run["params"])
 result: LocalResult = local["result"]
 
-st.title("Subgroups (SHAP-PCA)")
-st.caption("Unscaled PCA as in the paper; case-subject clustering on PC1/PC2; k=4 is the paper's default")
-st.caption(f"SHAP values are in **{result.output_space}** space (probability for RF / log-odds for the L1-logistic)")
+st.title(t("pca.title"))
+st.caption(t("pca.caption"))
+st.caption(t("ui.shap_space_short", space=result.output_space))
 
-st.header("Model transfer diagnostics")
+st.header(t("pca.transfer_h"))
 transfer = local["transfer"]
 m_pool, m_fold, m_conf = st.columns(3)
-m_pool.metric("Pooled held-out AUROC", style.fmt_dec2(transfer["pooled_auc"]))
-m_fold.metric("Weakest fold AUROC", style.fmt_dec2(transfer["min_fold_auc"]))
+m_pool.metric(t("pca.metric_pooled"), style.fmt_dec2(transfer["pooled_auc"]))
+m_fold.metric(t("pca.metric_min_fold"), style.fmt_dec2(transfer["min_fold_auc"]))
 conf = local["cluster_confounding"] if local["cluster_confounding"] is not None else {}
 if conf.get("cramers_v") is not None:
-    m_conf.metric("Cluster–cohort Cramér's V", style.fmt_dec2(conf["cramers_v"]))
+    m_conf.metric(t("pca.metric_cramers"), style.fmt_dec2(conf["cramers_v"]))
 st.markdown(summaries.transfer_summary(transfer["pooled_auc"], transfer["min_fold_auc"], bool(transfer["warn"])))
 if transfer["warn"]:
     # the original M7 warning stays visible; the plain-language verdict is the markdown above
-    st.warning(local["transfer"]["message"] + " — the PCA maps below may separate cohorts, not disease subgroups.")
-with st.expander("Show per-fold and per-cohort tables"):
-    st.caption("Held-out AUROC per fold, and the fraction predicted as case per cohort (threshold prob > 0.5)")
+    st.warning(local["transfer"]["message"] + t("pca.warn_suffix"))
+with st.expander(t("pca.show_diag")):
+    st.caption(t("pca.diag_caption"))
     st.dataframe(local["fold_metrics"], use_container_width=True)
     st.dataframe(local["cohort_metrics"], use_container_width=True)
 
-per_cohort_mode = st.toggle("Per-cohort PCA & clustering", value=False, key="pca_per_cohort",
-                            help="Run PCA and k-means within each cohort — pooled PCA of a non-transferring "
-                                 "model can produce clusters that only separate cohorts")
+per_cohort_mode = st.toggle(t("pca.per_cohort"), value=False, key="pca_per_cohort",
+                            help=t("pca.per_cohort_help"))
 if per_cohort_mode:
-    with st.spinner("Recomputing the run with PCA and clustering inside each cohort…"):
+    with st.spinner(t("pca.spinner_per_cohort")):
         local = common.run_local_cached(key=run["key"], **dict(run["params"], per_cohort=True))
-    st.caption("Per-cohort mode recomputes the run; clusters are within-cohort by construction, so the "
-               "cluster x cohort confounding check does not apply here.")
+    st.caption(t("pca.per_cohort_note"))
 elif local["cluster_confounding"] is not None:
     if conf.get("confounded"):
-        st.warning("Cluster membership is strongly associated with cohort — " + conf["reason"])
+        st.warning(t("pca.confound_warn", reason=conf["reason"]))
         st.markdown(summaries.confounding_summary(float(conf["cramers_v"])))
         if (st.session_state.get("data_source") or {}).get("kind") == "demo":
-            st.info("Expected on the demo data: the simulated cohorts have strong baseline differences, "
-                    "so pooled SHAP-PCA separates cohorts — not a bug. Per-cohort mode shows subgroups "
-                    "within each cohort.")
-            st.button("Switch to per-cohort mode", key="demo_per_cohort",
+            st.info(t("pca.demo_note"))
+            st.button(t("pca.demo_switch"), key="demo_per_cohort",
                       on_click=lambda: st.session_state.update({"pca_per_cohort": True}))
-    with st.expander("Show cluster × cohort composition"):
+    with st.expander(t("pca.show_crosstab")):
         st.dataframe(conf["crosstab"], use_container_width=True)
-        st.caption("rows = cluster, columns = cohort")
+        st.caption(t("pca.crosstab_caption"))
 
 meta = pd.concat([c.meta for c in cohorts])
 meta_cols = sorted(set(meta.columns)) if not meta.empty else []
@@ -332,8 +340,8 @@ fresh = (rc_state is not None and rc_state["key"] == run["key"]
 if per_cohort_mode:
     runs: dict = local["per_cohort_runs"]
     names = sorted(runs)
-    colour_by = st.selectbox("Colour by", options, key="pca_colour")
-    n_arrows = st.number_input("Loading arrows per panel", min_value=0, max_value=20, value=5, key="pca_arrows")
+    colour_by = st.selectbox(t("pca.colour_by"), options, format_func=_colour_label, key="pca_colour")
+    n_arrows = st.number_input(t("pca.arrows"), min_value=0, max_value=20, value=5, key="pca_arrows")
     for name, tab in zip(names, st.tabs(names)):
         with tab:
             crun = runs[name]
@@ -343,7 +351,7 @@ if per_cohort_mode:
             lim_shap = _axis_limit(c_spca.scores)
             plan = _colour_mode(colour_by, result, cohorts, meta, meta_cols, clusters, c_spca.scores.index)
             fig = _pca_pair_figure(c_apca, c_spca, plan, int(n_arrows), colour_by,
-                                   [f"PCA of abundance (log10) — {name}", f"PCA of SHAP values — {name}"])
+                                   [t("pca.chart_abun_cohort", name=name), t("pca.chart_shap_cohort", name=name)])
             st.plotly_chart(fig, use_container_width=True)
             common.how_to_read("pca")
             st.plotly_chart(_elbow_figure(crun["elbow"]), use_container_width=True)
@@ -352,12 +360,12 @@ if per_cohort_mode:
             st.plotly_chart(_cluster_figure(c_spca.scores, clusters, k_used, lim_shap), use_container_width=True)
             common.how_to_read("clusters")
             st.markdown(_stability_text(shown["cluster_stability"]))
-            with st.expander("Show cluster summary table"):
+            with st.expander(t("ui.show_table")):
                 st.dataframe(shown["cluster_summary"], use_container_width=True)
-    kk = st.slider("k (case clusters)", 2, 8, int(run["params"]["k"]), key="pca_k")
-    if st.button("Re-cluster case subjects (all cohorts)", key="pca_cluster"):
+    kk = st.slider(t("pca.k"), 2, 8, int(run["params"]["k"]), key="pca_k")
+    if st.button(t("pca.recluster_all"), key="pca_cluster"):
         p = run["params"]
-        with st.spinner("Re-clustering case subjects within each cohort…"):
+        with st.spinner(t("pca.spinner_recluster_all")):
             runs_new = common.recluster_cached(key=run["key"], model=p["model"], scheme=p["scheme"],
                                                n_splits=p["n_splits"], seed=p["seed"],
                                                correct_only=p["correct_only"], k=int(kk), run_k=int(p["k"]),
@@ -369,26 +377,26 @@ if per_cohort_mode:
 else:
     spca, apca = local["shap_pca"], local["abundance_pca"]
     clusters = rc_state["clusters"] if fresh else local["clusters"]
-    st.header("Side-by-side PCA")
-    colour_by = st.selectbox("Colour by", options, key="pca_colour")
-    n_arrows = st.number_input("Loading arrows per panel", min_value=0, max_value=20, value=5, key="pca_arrows")
+    st.header(t("pca.pca_h"))
+    colour_by = st.selectbox(t("pca.colour_by"), options, format_func=_colour_label, key="pca_colour")
+    n_arrows = st.number_input(t("pca.arrows"), min_value=0, max_value=20, value=5, key="pca_arrows")
     lim_shap = _axis_limit(spca.scores)
     plan = _colour_mode(colour_by, result, cohorts, meta, meta_cols, clusters, spca.scores.index)
     st.plotly_chart(_pca_pair_figure(apca, spca, plan, int(n_arrows), colour_by,
-                                     ["PCA of abundance (log10)", "PCA of SHAP values"]),
+                                     [t("pca.chart_abun"), t("pca.chart_shap")]),
                     use_container_width=True)
     common.how_to_read("pca")
 
-    st.header("Choosing k")
+    st.header(t("pca.k_h"))
     st.plotly_chart(_elbow_figure(local["elbow"]), use_container_width=True)
     common.how_to_read("elbow")
-    st.caption("pick k at the elbow of the inertia curve; silhouette near 1 = well-separated clusters")
+    st.caption(t("pca.elbow_caption"))
 
-    st.header("Case subgroups")
-    kk = st.slider("k (case clusters)", 2, 8, int(run["params"]["k"]), key="pca_k")
-    if st.button("Re-cluster case subjects", key="pca_cluster"):
+    st.header(t("pca.subgroups_h"))
+    kk = st.slider(t("pca.k"), 2, 8, int(run["params"]["k"]), key="pca_k")
+    if st.button(t("pca.recluster"), key="pca_cluster"):
         p = run["params"]
-        with st.spinner("Re-clustering case subjects…"):
+        with st.spinner(t("pca.spinner_recluster")):
             rc_new = common.recluster_cached(key=run["key"], model=p["model"], scheme=p["scheme"],
                                              n_splits=p["n_splits"], seed=p["seed"],
                                              correct_only=p["correct_only"], k=int(kk), run_k=int(p["k"]),
@@ -405,8 +413,8 @@ else:
                         use_container_width=True)
         common.how_to_read("clusters")
         st.markdown(_stability_text(rc_state["cluster_stability"]))
-        with st.expander("Show cluster summary table"):
+        with st.expander(t("ui.show_table")):
             st.dataframe(rc_state["cluster_summary"], use_container_width=True)
-        st.caption("Bootstrap re-clusterings check how reproducible the case subgroups are.")
+        st.caption(t("pca.stability_caption"))
 
 nav.next_step_button(Path(__file__).name)
