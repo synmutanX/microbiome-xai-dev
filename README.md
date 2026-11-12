@@ -165,6 +165,18 @@ reproduces the run with `mbxai local`. For other diseases, export any condition 
 (`Rscript scripts/export_curatedMetagenomicData.R data/cmd_ibd IBD`) and load it, or pick it in the
 curatedMetagenomicData tab.
 
+The app is trilingual: the **Language** selector at the top of the sidebar switches every label, chart
+title and plain-language summary between English, Japanese and Bahasa Indonesia (the initial default
+follows the browser locale). The Japanese and Indonesian translations are machine-drafted and marked
+as such (`app/locales/ja.yaml`, `id.yaml`) — corrections from native speakers are very welcome;
+`app/locales/GLOSSARY.md` keeps the terminology consistent across the three languages.
+
+A guided flow walks first-time users through the analysis: **Home** (one-click "Try an example
+(cirrhosis, ~4 MB)" or the offline demo) → **Data** → **Run & validate** → **Global explanation** →
+**Local explanation** → **Subgroups (SHAP-PCA)** → **Download**, with a progress indicator in the
+sidebar, a "Next step →" button on every page, plain-language summaries above each result, and a
+"How to read this chart" expander under every chart (terms link to the Glossary page).
+
 With Docker:
 
 ```bash

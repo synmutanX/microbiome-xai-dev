@@ -88,3 +88,36 @@ One short entry per milestone: what was done, commit hash, quality-gate status.
   Tests: new axis-range test (SHAP panel range = SHAP score range, 100x different from abundance) +
   zero-count waterfall unit test; waterfall integration test updated. Gate green: ruff clean, 69 tests
   in 93 s, safety 67 files. Commit: baea7ea
+
+- [M10] SPEC_UI run on feat/webapp-ui: st.navigation/st.Page guided order (Home → … → Glossary →
+  About, titles+icons in app/nav.py), new Home page with the "Try an example (cirrhosis, ~4 MB)"
+  one-click loader (shared common.load_demo/load_public_example), new Glossary page (15 terms),
+  sidebar progress indicator + "Next step →" on every page, "How to read this chart" expanders
+  (one place: common.HOW_TO_READ), plain-language summaries (app/summaries.py; AUROC bands in ONE
+  place), app/style.py Okabe-Ito case/control pair + marker shapes used on every chart, theme
+  primaryColor, metric cards + tables in expanders, deterministic collision-avoiding PCA loading
+  labels (overflowing labels drop to hover-only), probabilities as % / 2-decimal scores. Gate green:
+  ruff clean, 72 tests in 92 s, safety 74 files. Commit: f4e0862
+
+- [M11] app/i18n.py (t() with str.format placeholders, en source + fallback, browser-locale default
+  via st.context.locale, language selector in st.session_state["lang"]), app/locales/{en,ja,id}.yaml
+  (289 identical keys; ja/id as en-copies pending M12), every user-visible app string through t()
+  (entry, common, nav, summaries, all 9 pages), summaries take a lang kwarg, format_func display
+  translation for semantic selectboxes, tests/test_i18n.py (locale consistency + placeholders,
+  no-empty, static no-literals check with documented allow-list, t()-key existence, summaries per
+  language + edges, AppTest demo flow per language with translated titles). Gate green: ruff clean,
+  84 tests in 96 s, safety 79 files. Commit: a02963f
+
+- [M12] Machine-drafted ja.yaml + id.yaml (both headed "Needs review by a native speaker";
+  terminology per SPEC + GLOSSARY.md, placeholders/keys guarded by tests + scripts/verify_locale.py),
+  app/locales/GLOSSARY.md generated from the three locale files, translated selectbox values with
+  reverse maps (format_func broke AppTest state replay — see DECISIONS), Local-page column widths
+  for the long ID checkbox label, pooled "other N taxa" row excluded from the plain-language local
+  summary. Browser verification at 1280 px in EN/JA/ID (real click-through: Home → example → Local
+  run → Subgroups; no horizontal overflow, no clipped labels). Gate green: ruff clean, 84 tests in
+  95 s, safety 81 files. Commit: 0c48d87
+
+- [M13] README web app section (language selector, guided flow, machine-drafted-translation note),
+  MORNING_REPORT.md section for this run (status, how to try it per language, "Sofyan must verify",
+  known issues, decisions), DECISIONS.md entries for M10–M12. Gate green: ruff clean, 84 tests,
+  safety check. Commit: (this commit)

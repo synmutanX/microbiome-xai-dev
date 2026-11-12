@@ -152,3 +152,96 @@ docker build -t mbxai-app . && docker run -p 8501:8501 mbxai-app
    extra and build the Docker image.
 4. Revisit `use_container_width` when raising the streamlit floor; consider the agent API for headless
    app tests.
+
+---
+
+# Morning report — SPEC_UI run (M10–M13, branch `feat/webapp-ui`)
+
+## Status
+
+| Milestone | Status | Commit |
+|---|---|---|
+| SPEC_UI.md committed on the new branch | done | c967667 |
+| M10 Clearer flow and visual design | done | f4e0862 |
+| M11 Internationalisation infrastructure | done | a02963f |
+| M12 Translations (Japanese, Indonesian) | done | 0c48d87 |
+| M13 Docs and report | done | this commit |
+
+Every commit passed the full quality gate: `ruff check src tests scripts app`, `pytest -q` (84 tests,
+~95 s), `python scripts/check_public_safety.py`. No earlier test was modified or loosened; nothing
+under `src/mbxai/` changed behaviour; nothing was pushed.
+
+## How to try it
+
+```bash
+git checkout feat/webapp-ui
+uv pip install -e ".[dev,app]"
+pytest -q                          # 84 tests
+streamlit run app/streamlit_app.py
+```
+
+Then in the browser (http://localhost:8501), once per language (the **Language** selector is the
+first element of the sidebar; the initial default follows the browser locale):
+
+1. **EN** — Home → "Try an example (cirrhosis, ~4 MB)" (auto-continues to Data) → sidebar "Local
+   explanation" → "Run held-out explanation" → sidebar "Subgroups (SHAP-PCA)".
+2. **日本語** — switch the selector to 日本語, same click-through; titles, charts, summaries and the
+   glossary page all switch.
+3. **Bahasa Indonesia** — switch to Bahasa Indonesia, same click-through.
+
+The example download (~4 MB) is cached in `~/.cache/mbxai` (works offline after the first load);
+with no network at all use Home → "No network? Use the offline demo". `python
+scripts/verify_locale.py ja|id` re-checks locale consistency; `tests/test_i18n.py` guards keys,
+placeholders, the no-literals rule and the per-language demo flows.
+
+## Sofyan must verify
+
+- **Japanese wording** — ask a native speaker to review `app/locales/ja.yaml` (machine-drafted, and
+  headed so). Judgment calls flagged by the drafting pass: 微生物叢 (not 腸内細菌叢) for the general
+  "microbiome" in the title; full-width punctuation in prose; 「スキーム」 for "Scheme".
+- **Indonesian wording** — review `app/locales/id.yaml`: "held-out" rendered as **"fold uji"**
+  (literal "(held-out)" kept once in the glossary term), "leave-one-study-out" →
+  "tinggalkan-satu-studi", coined "Klasterkan ulang" (re-cluster), decimal points kept as
+  `0.65` (not `0,65`) to match the English data files.
+- **AUROC wording bands** — `app/summaries.py` `AUROC_BANDS`: <0.65 "struggles to separate",
+  0.65–0.80 "moderately well", ≥0.80 "well". Check you are happy with these plain-language phrases.
+- **Causal/clinical readings** — every summary template lives in `app/locales/en.yaml`
+  (`summary.*`, `howto.*`) with ja/id counterparts; wording keeps the MODEL as the grammatical agent
+  ("the model relied on", "pushed this prediction up"). Re-read with a causal-claim lens.
+- **1280 px layout** — verified programmatically in a real browser for all three languages (no
+  horizontal overflow, no clipped widget labels), but a human eyeball is worthwhile, especially
+  Indonesian (longest strings).
+
+## Blocked / known issues
+
+- Nothing blocked in M10–M13. Carried over from the previous run: the M8 paper comparison needs
+  `curatedCRC.csv` placed at `../shapmat_tutorial/data/curatedCRC.csv`.
+- Headless-WebKit screenshots show the sidebar ✅/⬜ as tofu squares — a missing emoji font in the
+  test browser, not an app defect.
+
+## Decisions (summary of DECISIONS.md)
+
+- M10: filenames kept, order/titles/icons in `app/nav.py` (st.navigation ignores `pages/`); the
+  example button loads MLRepo cirrhosis then continues to Data; demo/example loaders shared in
+  `common`; Okabe-Ito case/control pair + differing marker shapes in one module `app/style.py`
+  (theme primaryColor matches); loading labels use a deterministic collision-avoiding ladder,
+  unplaceable labels drop to hover-only; M7 warnings stay verbatim inside `st.warning` with
+  plain-language verdicts above; AUROC bands defined once in `summaries.AUROC_BANDS`.
+- M11: flat YAML locales, English source + fallback (KeyError only for English typos); language
+  codes in `st.session_state["lang"]`, native-name display, browser-locale default; ja/id shipped as
+  en-copies (identical key sets) pending M12; static no-literals check with documented allow-list
+  (About citations, code blocks); `result.output_space` stays untranslated (data-derived).
+- M12: translations drafted under a fixed terminology contract and guarded by
+  `scripts/verify_locale.py`; GLOSSARY.md generated from the locale files; semantic selectboxes use
+  translated values + reverse maps (format_func ran outside the script context during AppTest state
+  replay and fell back to English — ValueError); Local-page columns widened for the ID checkbox
+  label; the pooled "other N taxa" row is excluded from the local plain-language summary.
+
+## Suggested next steps
+
+1. Native-speaker review of `ja.yaml` / `id.yaml` (both carry the machine-draft header); keep
+   `app/locales/GLOSSARY.md` terminology when editing.
+2. Push `feat/webapp-ui` and open a PR — only with your approval.
+3. Consider translating `result.output_space` ("probability"/"log-odds") — currently data-derived
+   English, kept verbatim per the SPEC's "state the output space" rule.
+4. Add a trilingual screenshot to `docs/images/` for the README.
