@@ -120,4 +120,4 @@ One short entry per milestone: what was done, commit hash, quality-gate status.
 - [M13] README web app section (language selector, guided flow, machine-drafted-translation note),
   MORNING_REPORT.md section for this run (status, how to try it per language, "Sofyan must verify",
   known issues, decisions), DECISIONS.md entries for M10–M12. Gate green: ruff clean, 84 tests,
-  safety check. Commit: (this commit)
+  safety check. Commit: 4d5d77b
