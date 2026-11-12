@@ -113,3 +113,30 @@ Ambiguities resolved overnight, one line each: `- [M#] decision | alternatives c
 - [M9] `.streamlit/config.toml` (server.headless, browser.gatherUsageStats=false) lives at the repo root
   and is COPYed into the Docker image (.dockerignore allowlists it) | flags only in the Docker CMD |
   the no-usage-stats promise should hold for local runs and the container alike.
+- [M10] Pages keep their `app/pages/N_*.py` filenames; order, titles and icons are defined in code
+  (app/nav.py + st.navigation/st.Page) | rename/move files, or keep pages/ auto-discovery |
+  st.navigation ignores the pages/ directory once called, so filenames no longer set the order — and
+  the AppTest suite switches pages by path (SPEC_UI: earlier tests pass unchanged).
+- [M10] "Try an example (cirrhosis, ~4 MB)" loads the MLRepo cirrhosis data, then st.switch_page to
+  the Data page (the next step in the guided order) | jump straight to Run & validate | the user sees
+  the loaded cohort summary before running anything; the bottom "Next step →" continues the same order.
+- [M10] Demo and public-dataset loading moved to common.load_demo() / common.load_public_example() |
+  duplicate loader code in Home and Data | one shared flow for the Home example button and the Data
+  page tabs; identical wiring, single place to translate later.
+- [M10] Case = Okabe-Ito vermilion #D55E00 (circle), control = Okabe-Ito blue #0072B2 (x), defined
+  once in app/style.py and used on every chart; .streamlit/config.toml primaryColor = #0072B2 |
+  per-page colour constants | SPEC M10.6: one colourblind-safe pair, identical everywhere, colour
+  never the only cue (marker shapes differ); the theme colour matches it.
+- [M10] Loading-arrow labels: deterministic collision-avoiding ladder (1.15–2.05× the tip) with text
+  boxes estimated from character counts scaled to the panel; labels that never clear are dropped to
+  hover-only (marker + tooltip stay) | a pixel-accurate post-render layout pass | plotly exposes no
+  text metrics after render; the approximation is deterministic, testable, and fixes the stacking.
+- [M10] M7 warnings: plain-language verdicts (summaries.transfer_summary / confounding_summary)
+  rendered above the diagnostics, while the original service messages stay inside st.warning elements
+  | rewrite the warning texts in place | tests assert the original message substrings appear in
+  warnings; both "stay visible" and "rephrased in plain language" are satisfied.
+- [M10] AUROC wording bands (≥0.80 strong, 0.65–0.80 moderate, <0.65 weak) live once in
+  summaries.AUROC_BANDS | per-page band wording | SPEC M10.5: bands defined in one place.
+- [M10] Glossary links: "How to read this chart" expanders carry a st.page_link to the Glossary page;
+  widget help= tooltips mention the Glossary in words only | clickable links inside help texts |
+  Streamlit help strings are plain text and cannot contain links.

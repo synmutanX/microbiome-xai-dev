@@ -10,7 +10,6 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from mbxai.report import CAT
 from mbxai.validate import roc_points
 
 APP_DIR = Path(__file__).resolve().parent
@@ -18,9 +17,13 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 import common  # noqa: E402
+import nav  # noqa: E402
+import style  # noqa: E402
+import summaries  # noqa: E402
 
-st.title("Validation")
-st.caption("Cross-validated AUROC per cohort, how well models transfer between cohorts, and LOSO when > 2 cohorts.")
+st.title("Run & validate")
+st.caption("Cross-validated AUROC per cohort, how well models transfer between cohorts, and "
+           "leave-one-study-out when there are more than two cohorts.")
 
 cohorts = common.get_cohorts()
 if cohorts is None:
@@ -51,39 +54,48 @@ if run is None or run["key"] != common.fingerprint():
 within = run["result"]["within"]
 by_name = {c.name: c for c in cohorts}
 
+for name, d in within.items():
+    st.markdown(summaries.validation_summary(name, d["auc_oof"], d["ci_low"], d["ci_high"]))
 cols = st.columns(len(within))
 for col, (name, d) in zip(cols, within.items()):
     with col:
-        st.metric(f"{name} AUROC", f"{d['auc_oof']:.2f}",
-                  help=f"95% CI {d['ci_low']:.2f}–{d['ci_high']:.2f}")
+        st.metric(f"{name} AUROC", style.fmt_dec2(d["auc_oof"]),
+                  help=f"95% CI {style.fmt_dec2(d['ci_low'])}–{style.fmt_dec2(d['ci_high'])}")
 
 st.subheader("Per-cohort summary")
 table = pd.DataFrame([{"cohort": name, "auc": d["auc_oof"], "ci_low": d["ci_low"], "ci_high": d["ci_high"],
                        "auc_sd": d["auc_sd_fold"]} for name, d in within.items()])
-st.dataframe(table.round(3), use_container_width=True, hide_index=True)
+with st.expander("Show per-cohort table"):
+    st.dataframe(table.round(3), use_container_width=True, hide_index=True)
 
 st.subheader("ROC curves")
 fig = go.Figure()
 for i, (name, d) in enumerate(within.items()):
     fpr, tpr = roc_points(by_name[name].y, d["oof_prob"])
     fig.add_trace(go.Scatter(x=fpr, y=tpr, mode="lines", name=f"{name} (AUC {d['auc_oof']:.2f})",
-                             line={"color": CAT[i % len(CAT)]}))
+                             line={"color": style.CLUSTER_PALETTE[i % len(style.CLUSTER_PALETTE)]}))
 fig.add_trace(go.Scatter(x=[0, 1], y=[0, 1], mode="lines", name="chance",
-                         line={"color": "#9a9a9a", "dash": "dash"}))
+                         line={"color": style.UNCLEAR_COLOR, "dash": "dash"}))
 fig.update_layout(xaxis_title="False positive rate", yaxis_title="True positive rate",
                   xaxis={"range": [0, 1]}, yaxis={"range": [0, 1]}, legend_title="cohort")
 st.plotly_chart(fig, use_container_width=True)
+common.how_to_read("roc")
 
 mat = run["result"]["transfer"]
 if mat is not None:
     st.subheader("Transfer matrix")
     fig = px.imshow(mat, text_auto=".2f", zmin=0.5, zmax=1.0, color_continuous_scale="RdBu_r", aspect="auto")
     st.plotly_chart(fig, use_container_width=True)
-    st.dataframe(mat, use_container_width=True)
+    common.how_to_read("transfer")
+    with st.expander("Show transfer table"):
+        st.dataframe(mat, use_container_width=True)
     st.caption("rows = training cohort, columns = test cohort; diagonal = within-cohort cross-validated AUROC")
 
 loso = run["result"]["loso"]
 if loso is not None:
     st.subheader("Leave-one-study-out")
-    st.dataframe(loso, use_container_width=True, hide_index=True)
+    with st.expander("Show leave-one-study-out table"):
+        st.dataframe(loso, use_container_width=True, hide_index=True)
     st.caption("trained on all other studies, tested on the held-out one")
+
+nav.next_step_button(Path(__file__).name)

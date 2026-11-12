@@ -9,16 +9,17 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from mbxai.report import BLUE, RED
-
 APP_DIR = Path(__file__).resolve().parent
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 import common  # noqa: E402
+import nav  # noqa: E402
+import style  # noqa: E402
+import summaries  # noqa: E402
 
-GREY = "#9a9a9a"  # neutral ink for direction == "unclear"
-DIRECTION_COLORS = {"higher in case": RED, "higher in control": BLUE, "unclear": GREY}
+DIRECTION_COLORS = {"higher in case": style.CASE_COLOR, "higher in control": style.CONTROL_COLOR,
+                    "unclear": style.UNCLEAR_COLOR}
 
 
 def _top15_bar(imp: pd.DataFrame) -> go.Figure:
@@ -71,10 +72,16 @@ st.caption(f"SHAP values are in **{common.output_space(run.get('model', model))}
 st.caption("Global = which taxa matter on average across subjects (mean |SHAP| over held-out predictions).")
 
 tabs = st.tabs(list(importance))
-for tab, (_name, imp) in zip(tabs, importance.items()):
+for tab, (name, imp) in zip(tabs, importance.items()):
     with tab:
-        st.dataframe(imp, use_container_width=True)
+        m_name, m_shap = st.columns(2)
+        m_name.metric("Top taxon", str(imp.index[0]))
+        m_shap.metric("mean |SHAP|", style.fmt_dec2(float(imp.iloc[0]["mean_abs_shap"])))
+        st.markdown(summaries.global_summary(name, [str(t) for t in imp.index[:3]]))
+        with st.expander("Show importance table"):
+            st.dataframe(imp, use_container_width=True)
         st.plotly_chart(_top15_bar(imp), use_container_width=True)
+        common.how_to_read("importance")
 
 comp = result["comparison"]
 if comp is not None:
@@ -83,6 +90,9 @@ if comp is not None:
     for col in pairs.columns:
         if col.endswith("_overlap") or col == "overlap_same_direction":
             pairs[col] = pairs[col].apply(lambda items: ", ".join(str(t) for t in items))
-    st.dataframe(pairs, use_container_width=True, hide_index=True)
-    st.caption("spearman = rank agreement of importance across the two cohorts; jaccard / overlap = shared top-k "
-               "taxa")
+    with st.expander("Show comparison table"):
+        st.dataframe(pairs, use_container_width=True, hide_index=True)
+        st.caption("spearman = rank agreement of importance across the two cohorts; jaccard / overlap = "
+                   "shared top-k taxa")
+
+nav.next_step_button(Path(__file__).name)

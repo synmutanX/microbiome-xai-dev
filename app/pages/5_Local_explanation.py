@@ -14,6 +14,9 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 import common  # noqa: E402
+import nav  # noqa: E402
+import style  # noqa: E402
+import summaries  # noqa: E402
 
 from mbxai.io import Cohort  # noqa: E402
 from mbxai.local import LocalResult, waterfall_frame  # noqa: E402
@@ -60,9 +63,9 @@ def _waterfall_figure(result: LocalResult, sid: str, top_n: int = 10) -> go.Figu
         measure=["absolute"] + ["relative"] * len(wf) + ["total"],
         y=["base value"] + list(wf["taxon"]) + ["model output"],
         x=[wf.attrs["base_value"]] + list(wf["shap"]) + [0],
-        increasing={"marker": {"color": "#d03b3b"}},
-        decreasing={"marker": {"color": "#1c5cab"}},
-        totals={"marker": {"color": "#52514e"}},
+        increasing={"marker": {"color": style.CASE_COLOR}},
+        decreasing={"marker": {"color": style.CONTROL_COLOR}},
+        totals={"marker": {"color": style.INK_COLOR}},
     ))
     fig.update_layout(title=f"SHAP waterfall: {sid}", xaxis_title=result.output_space,
                       height=max(320, 30 * (len(wf) + 2)), margin=dict(t=42, b=10))
@@ -75,6 +78,12 @@ def _true_label(cohorts: list[Cohort], result: LocalResult, sid: str) -> str:
     if c is None:
         return "case" if int(result.y.loc[sid]) == 1 else "control"
     return c.case_label if int(result.y.loc[sid]) == 1 else c.control_label
+
+
+def _case_label(cohorts: list[Cohort], result: LocalResult, sid: str) -> str:
+    """The owning cohort object's own label for the case class (the summary's predicted class)."""
+    c = next((x for x in cohorts if x.name == str(result.cohort.loc[sid])), None)
+    return c.case_label if c is not None else "case"
 
 
 cohorts = common.get_cohorts()
@@ -144,8 +153,18 @@ if not ids:
 with c_sub:
     sid = st.selectbox("Subject", ids, index=_default_subject_index(ids, result, correct), key="loc_subject")
 
+top_n = st.number_input("Taxa shown", min_value=5, max_value=30, value=10, key="loc_top_n",
+                        help="Top contributing taxa in the waterfall (others pooled into one row)")
+
+# plain-language summary first, then the numbers (SPEC_UI M10.5)
+wf = waterfall_frame(result, sid, top_n=int(top_n))
+up = wf[wf["shap"] > 0].sort_values("shap", ascending=False)["taxon"].head(3).tolist()
+down = wf[wf["shap"] < 0].sort_values("shap")["taxon"].head(3).tolist()
+st.markdown(summaries.local_summary(sid, float(result.prob.loc[sid]), _case_label(cohorts, result, sid),
+                                    up, down))
+
 c_prob, c_true_lab, c_fold, c_cohort = st.columns(4)
-c_prob.metric("Predicted probability", f"{float(result.prob.loc[sid]):.3f}")
+c_prob.metric("Predicted probability", style.fmt_pct(float(result.prob.loc[sid])))
 c_true_lab.metric("True label", _true_label(cohorts, result, sid))
 c_fold.metric("Held-out fold", str(result.fold.loc[sid]))
 c_cohort.metric("Cohort", str(result.cohort.loc[sid]))
@@ -155,13 +174,12 @@ st.caption(
     "Every subject is explained by a model that did not see it (held-out fold above)."
 )
 
-top_n = st.number_input("Taxa shown", min_value=5, max_value=30, value=10, key="loc_top_n",
-                        help="Top contributing taxa in the waterfall (others pooled into one row)")
 st.plotly_chart(_waterfall_figure(result, sid, top_n=int(top_n)), use_container_width=True)
-wf = waterfall_frame(result, sid, top_n=int(top_n))
-tbl = wf.copy().rename(columns={"abundance": "abundance [%]"})
-tbl["abundance [%]"] = (tbl["abundance [%]"] * 100).round(4)
-st.dataframe(tbl[["taxon", "abundance [%]", "shap", "cumulative"]], use_container_width=True)
+common.how_to_read("waterfall")
+with st.expander("Show waterfall table"):
+    tbl = wf.copy().rename(columns={"abundance": "abundance [%]"})
+    tbl["abundance [%]"] = (tbl["abundance [%]"] * 100).round(4)
+    st.dataframe(tbl[["taxon", "abundance [%]", "shap", "cumulative"]], use_container_width=True)
 
 prev2 = st.session_state.get("loc_subject2")
 if prev2 is not None and prev2 not in ids:
@@ -171,7 +189,9 @@ if other is not None:
     left, right = st.columns(2)
     with left:
         st.plotly_chart(_waterfall_figure(result, sid, top_n=int(top_n)), use_container_width=True)
-        st.caption(f"predicted probability {float(result.prob.loc[sid]):.3f}")
+        st.caption(f"predicted probability {style.fmt_pct(float(result.prob.loc[sid]))}")
     with right:
         st.plotly_chart(_waterfall_figure(result, str(other), top_n=int(top_n)), use_container_width=True)
-        st.caption(f"predicted probability {float(result.prob.loc[other]):.3f}")
+        st.caption(f"predicted probability {style.fmt_pct(float(result.prob.loc[other]))}")
+
+nav.next_step_button(Path(__file__).name)

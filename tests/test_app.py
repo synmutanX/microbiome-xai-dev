@@ -191,3 +191,42 @@ def test_pca_pair_figure_axes_are_per_panel() -> None:
     assert len(arrows) == 6                                    # n_arrows kept per panel
     tips = [t for t in fig.data if t.xaxis == "x2" and t.marker.symbol == "x"]
     assert tips and max(abs(v) for t in tips for v in t.x) <= 0.4 * lim_shap + 1e-12
+
+
+def test_home_page_and_next_step() -> None:
+    """Home is the default page with the example and demo buttons; 'Next step →' switches to Data."""
+    at = _start()
+    assert any(b.key == "home_example" for b in at.button)
+    assert any(b.key == "home_demo" for b in at.button)
+    at.switch_page("pages/0_Home.py").run()
+    assert not at.exception, at.exception
+    at.button(key="next_0_Home.py").click().run()
+    assert not at.exception, at.exception
+    assert any(b.key == "load_demo" for b in at.button)       # the Data page ran after the click
+
+
+def test_pca_label_collision_avoidance() -> None:
+    """Overlapping loading labels are pushed apart or dropped to hover-only, never stacked (M10 fix)."""
+    helpers = _load_page_helpers(APP_DIR / "pages" / "6_SHAP_PCA_subgroups.py")
+    tips = [(0.01, 0.01), (0.012, 0.008), (-0.011, 0.009), (0.30, -0.25)]
+    pos = helpers["_label_positions"](tips, [12, 14, 10, 9], lim=1.0)
+    assert sum(p is not None for p in pos[:3]) <= 1          # three near-identical tips: at most one label
+    assert pos[3] is not None                                # the well-separated tip keeps its label
+    assert pos == helpers["_label_positions"](tips, [12, 14, 10, 9], lim=1.0)   # deterministic
+
+
+def test_pca_case_control_markers_differ() -> None:
+    """Cases and controls differ in marker shape as well as colour (colour is never the only cue)."""
+    helpers = _load_page_helpers(APP_DIR / "pages" / "6_SHAP_PCA_subgroups.py")
+    import style  # noqa: E402
+    from plotly.subplots import make_subplots  # noqa: E402
+    idx = [f"s{i}" for i in range(10)]
+    scores = pd.DataFrame(np.random.default_rng(0).normal(size=(10, 2)), index=idx, columns=["PC1", "PC2"])
+    loadings = pd.DataFrame(np.random.default_rng(1).normal(size=(4, 2)),
+                            index=[f"taxon{i}" for i in range(4)], columns=["PC1", "PC2"])
+    pcr = PCAResult(scores=scores, loadings=loadings, explained_variance_ratio=np.array([0.5, 0.3]))
+    fig = make_subplots(rows=1, cols=2)
+    values = pd.Series(["Case"] * 5 + ["Control"] * 5, index=idx)
+    colour_of = {"Case": style.CASE_COLOR, "Control": style.CONTROL_COLOR}
+    helpers["_add_points"](fig, 1, pcr, None, values, colour_of, set(), show_legend=False)
+    assert {t.marker.symbol for t in fig.data} == {style.CASE_MARKER, style.CONTROL_MARKER}

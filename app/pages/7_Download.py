@@ -18,6 +18,7 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 import common  # noqa: E402
+import nav  # noqa: E402
 
 from mbxai import report  # noqa: E402
 from mbxai.io import Cohort  # noqa: E402
@@ -273,3 +274,5 @@ if zip_bytes is not None:
                        mime="application/zip")
 else:
     st.info("Click **Prepare download** to build the zip.")
+
+nav.next_step_button(Path(__file__).name)

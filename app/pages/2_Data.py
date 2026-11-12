@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 import sys
-import urllib.error
 from pathlib import Path
 
 import pandas as pd
@@ -16,9 +15,9 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 import common  # noqa: E402
+import nav  # noqa: E402
 
 from mbxai import service  # noqa: E402
-from mbxai.simulate import simulate  # noqa: E402
 
 ROOT = common.ROOT
 # MLRepo downloads live outside the repo so no session ever writes into the checkout.
@@ -38,38 +37,6 @@ def _sanitize(name: str) -> str:
     return re.sub(r"[^\w.\-]+", "_", name)
 
 
-def _demo_config() -> dict:
-    """Config mirroring configs/simulated.yaml, with cohort directories relative to the simulated work dir."""
-    return {
-        "title": "Simulated data: three cohorts with a shared signal and a drug confounder",
-        "seed": 42,
-        "cv": {"n_splits": 5, "n_repeats": 2},
-        "min_prevalence": 0.1,
-        "cohorts": [
-            {"name": name, "type": "mlrepo", "directory": f"cohort_{name}", "task": "task-case-control.txt",
-             "case_values": ["Case"], "control_values": ["Control"]}
-            for name in ("A", "B", "C")
-        ],
-    }
-
-
-def _load_public(datasets: list[str], config_path: Path) -> None:
-    """Download MLRepo datasets into CACHE, then load the cohorts of `config_path` (data_root=CACHE)."""
-    try:
-        with st.spinner(f"Downloading {', '.join(datasets)} (~4 MB)…"):
-            service.download_mlrepo(datasets, CACHE / "data" / "mlrepo")
-        config = yaml.safe_load(config_path.read_text())
-        with st.spinner("Loading cohorts…"):
-            cohorts = service.load_cohorts_from_config(config, data_root=CACHE)
-    except (urllib.error.URLError, OSError, ValueError) as e:
-        st.error(f"Could not load the dataset: {e}")
-        return
-    label = "T2D: Sweden + China (MLRepo)" if "t2d" in config_path.name else "Cirrhosis: China (MLRepo)"
-    common.set_cohorts(cohorts, {"kind": "mlrepo", "label": label, "config_path": str(config_path),
-                                 "data_root": str(CACHE)})
-    st.success(f"Loaded {len(cohorts)} cohorts with {sum(c.n for c in cohorts)} samples.")
-
-
 def _load_cmd(choice: str, export_dir: str) -> None:
     """Load cohorts from a local curatedMetagenomicData export directory."""
     short = "CRC" if choice.startswith("CRC") else "IBD"
@@ -87,18 +54,16 @@ def _load_cmd(choice: str, export_dir: str) -> None:
     st.success(f"Loaded {len(cohorts)} cohorts with {sum(c.n for c in cohorts)} samples.")
 
 
+st.title("Data")
+st.caption("Load demo data, a public dataset, a curatedMetagenomicData export, or your own tables.")
+
 demo_tab, public_tab, upload_tab = st.tabs(["Demo (offline)", "Public datasets", "Upload"])
 
 with demo_tab:
     st.markdown("Offline simulated data — three cohorts with a shared signal and a drug confounder; "
                 "works with no network.")
     if st.button("Load demo data", key="load_demo"):
-        with st.spinner("Simulating demo data (offline)…"):
-            work = common.fresh_work_dir()
-            simulate(work)
-            cohorts = service.load_cohorts_from_config(_demo_config(), data_root=work)
-        common.set_cohorts(cohorts, {"kind": "demo", "label": "Demo (simulated, three cohorts)"})
-        st.success(f"Loaded {len(cohorts)} cohorts with {sum(c.n for c in cohorts)} samples.")
+        common.load_demo()
 
 with public_tab:
     st.markdown(
@@ -107,9 +72,9 @@ with public_tab:
     )
     left, right = st.columns(2)
     if left.button("Download & load T2D (Sweden + China)", key="load_t2d"):
-        _load_public(["karlsson", "qin2012"], ROOT / "configs" / "t2d_sweden_china.yaml")
+        common.load_public_example(["karlsson", "qin2012"], ROOT / "configs" / "t2d_sweden_china.yaml")
     if right.button("Download & load cirrhosis (China)", key="load_cirrhosis"):
-        _load_public(["qin2014"], ROOT / "configs" / "cirrhosis_china.yaml")
+        common.load_public_example(["qin2014"], ROOT / "configs" / "cirrhosis_china.yaml")
 
     with st.expander("curatedMetagenomicData (CRC / IBD)", expanded=False):
         st.markdown(
@@ -173,7 +138,12 @@ cohorts = common.get_cohorts()
 if cohorts is not None:
     st.divider()
     st.subheader("Cohort summary")
-    st.dataframe(pd.DataFrame([c.summary() for c in cohorts]).set_index("cohort"))
+    summaries = [c.summary() for c in cohorts]
+    m_cohorts, m_samples, m_cases, m_controls = st.columns(4)
+    m_cohorts.metric("Cohorts", len(cohorts))
+    m_samples.metric("Samples", sum(s["n"] for s in summaries))
+    m_cases.metric("Cases", sum(s["cases"] for s in summaries))
+    m_controls.metric("Controls", sum(s["controls"] for s in summaries))
     offenders = [c for c in cohorts if c.y.sum() < 10 or (1 - c.y).sum() < 10]
     for c in offenders:
         st.error(f"Cohort {c.name}: only {int(c.y.sum())} cases / {int((1 - c.y).sum())} controls — "
@@ -181,3 +151,7 @@ if cohorts is not None:
     if not offenders:
         st.success("All cohorts have at least 10 cases and 10 controls.")
     common.warn_if_big(cohorts)
+    with st.expander("Show cohort summary table"):
+        st.dataframe(pd.DataFrame(summaries).set_index("cohort"))
+
+nav.next_step_button(Path(__file__).name)

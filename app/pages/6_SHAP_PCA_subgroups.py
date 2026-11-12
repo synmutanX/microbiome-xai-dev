@@ -1,4 +1,11 @@
-"""SHAP-PCA subgroups: abundance vs SHAP PCA side by side, loading arrows, elbow and case re-clustering."""
+"""SHAP-PCA subgroups: abundance vs SHAP PCA side by side, loading arrows, elbow and case re-clustering.
+
+Visual constants come from app/style.py (colourblind-safe case/control pair + marker shapes) so
+this page cannot drift from the other charts. Loading-arrow labels are placed with a deterministic
+collision-avoiding pass: at most one label per arrow tip, pushed radially outward until it clears
+the labels already placed, and dropped to hover-only when it cannot (the M10 fix for labels
+stacking at the centre of the panels).
+"""
 
 from __future__ import annotations
 
@@ -19,12 +26,17 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 import common  # noqa: E402
+import nav  # noqa: E402
+import style  # noqa: E402
+import summaries  # noqa: E402
 
-CASE_RED, CTRL_BLUE, CONTROL_GREY = "#d03b3b", "#1c5cab", "#c8c7c3"
-INK = "#52514e"
-CYCLE = ["#2a78d6", "#eb6834", "#1baf7a", "#8e44ad", "#e67e22"]
+CASE_COLOR, CONTROL_COLOR, NEUTRAL_COLOR = style.CASE_COLOR, style.CONTROL_COLOR, style.NEUTRAL_COLOR
+INK_COLOR, CLUSTER_PALETTE = style.INK_COLOR, style.CLUSTER_PALETTE
 
 ColourPlan = tuple[pd.Series | None, pd.Series | None, dict[str, str], set[str]]
+
+# Radial pushes (multiples of the arrow tip) tried, in order, before a label is dropped.
+_PUSH_LADDER = (1.15, 1.30, 1.50, 1.75, 2.05)
 
 
 def _cycle(palette: list[str], labels: list[str]) -> dict[str, str]:
@@ -53,8 +65,8 @@ def _label_values(result: LocalResult, cohorts: list[Cohort],
     for c in cohorts:
         label_of[(c.name, 1)] = c.case_label
         label_of[(c.name, 0)] = c.control_label
-        colour_of.setdefault(c.case_label, CASE_RED)
-        colour_of.setdefault(c.control_label, CTRL_BLUE)
+        colour_of.setdefault(c.case_label, CASE_COLOR)
+        colour_of.setdefault(c.control_label, CONTROL_COLOR)
     values = pd.Series([label_of[(str(result.cohort.loc[i]), int(result.y.loc[i]))] for i in score_index],
                        index=score_index)
     return values, colour_of
@@ -66,8 +78,8 @@ def _cluster_values(clusters: pd.Series,
     names = {int(c): f"cluster {int(c)}" for c in sorted(clusters.unique())}
     values = pd.Series([names[int(clusters.loc[i])] if i in clusters.index else "control" for i in score_index],
                        index=score_index)
-    colour_of = {names[k]: CYCLE[j % len(CYCLE)] for j, k in enumerate(sorted(names))}
-    colour_of["control"] = CONTROL_GREY
+    colour_of = {names[k]: CLUSTER_PALETTE[j % len(CLUSTER_PALETTE)] for j, k in enumerate(sorted(names))}
+    colour_of["control"] = NEUTRAL_COLOR
     return values, colour_of, set(names.values())
 
 
@@ -86,13 +98,13 @@ def _colour_mode(colour_by: str, result: LocalResult, cohorts: list[Cohort], met
         values, colour_of = _label_values(result, cohorts, score_index)
     elif colour_by == "cohort":
         values = result.cohort.reindex(score_index).astype(str)
-        colour_of = _cycle(CYCLE, sorted(values.unique()))
+        colour_of = _cycle(CLUSTER_PALETTE, sorted(values.unique()))
     elif colour_by == "cluster":
         values, colour_of, legend = _cluster_values(clusters, score_index)
         return None, values, colour_of, legend
     elif colour_by in meta_cols:
         values = _meta_values(meta, colour_by, score_index)
-        colour_of = _cycle(CYCLE, sorted(values.unique()))
+        colour_of = _cycle(CLUSTER_PALETTE, sorted(values.unique()))
     else:
         raise ValueError(f"unknown colour mode '{colour_by}'")
     return None, values, colour_of, set(values.unique())
@@ -101,7 +113,11 @@ def _colour_mode(colour_by: str, result: LocalResult, cohorts: list[Cohort], met
 def _add_points(fig: go.Figure, col: int, pcr: PCAResult, continuous: pd.Series | None,
                 values: pd.Series | None, colour_of: dict[str, str], legend_names: set[str],
                 show_legend: bool) -> None:
-    """One scatter panel: traces per category (legend in the left panel only) or one continuous trace."""
+    """One scatter panel: traces per category (legend in the left panel only) or one continuous trace.
+
+    Marker shapes follow the chart colours (style.marker_for_color), so cases and controls differ in
+    shape as well as colour and remain separable without colour vision.
+    """
     xs, ys = pcr.scores.iloc[:, 0], pcr.scores.iloc[:, 1]
     if continuous is not None:
         fig.add_trace(go.Scatter(x=xs, y=ys, mode="markers", showlegend=False,
@@ -115,13 +131,47 @@ def _add_points(fig: go.Figure, col: int, pcr: PCAResult, continuous: pd.Series 
         mask = values == name
         fig.add_trace(go.Scatter(x=xs[mask], y=ys[mask], mode="markers", name=label, legendgroup=label,
                                  showlegend=show_legend and label in legend_names,
-                                 marker={"color": colour_of[label], "size": 7, "opacity": 0.85}),
+                                 marker={"color": colour_of[label], "size": 7, "opacity": 0.85,
+                                         "symbol": style.marker_for_color(colour_of[label])}),
                       row=1, col=col)
+
+
+def _boxes_overlap(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> bool:
+    """Axis-aligned box overlap test: (xmin, xmax, ymin, ymax)."""
+    return a[0] < b[1] and b[0] < a[1] and a[2] < b[3] and b[2] < a[3]
+
+
+def _label_positions(tips: list[tuple[float, float]], n_chars: list[int],
+                     lim: float) -> list[tuple[float, float] | None]:
+    """Collision-avoiding label anchors for the top-N arrow tips (the M10 overlap fix).
+
+    Each label starts 15% past its tip and is pushed radially outward along the ladder in
+    _PUSH_LADDER until its approximate text box no longer overlaps a label already placed;
+    labels that never clear are dropped — their taxon stays readable on the hover marker.
+    Text boxes are estimated from character counts in data units (deterministic, cheap).
+    """
+    unit = 2.0 * lim / 440.0  # data units per pixel, assuming a ~440px panel showing 2*lim
+    half_h = 7.5 * unit
+    placed: list[tuple[float, float, float, float]] = []
+    out: list[tuple[float, float] | None] = []
+    for (x, y), n in zip(tips, n_chars):
+        half_w = (2.5 * n + 4.0) * unit
+        chosen: tuple[float, float] | None = None
+        for push in _PUSH_LADDER:
+            cx, cy = push * x, push * y
+            box = (cx - half_w, cx + half_w, cy - half_h, cy + half_h)
+            if not any(_boxes_overlap(box, other) for other in placed):
+                chosen = (cx, cy)
+                placed.append(box)
+                break
+        out.append(chosen)
+    return out
 
 
 def _add_arrows(fig: go.Figure, col: int, pcr: PCAResult, n_arrows: int, lim: float) -> None:
     """Arrows from the origin to the top-N loadings (|PC1| + |PC2|), scaled into the panel, plus a
-    hoverable tip marker per loading and its label pushed radially outward."""
+    hoverable tip marker per loading and a collision-avoiding label per arrow (hover-only when
+    a label cannot be placed without overlap)."""
     if n_arrows <= 0:
         return
     load = pcr.loadings.iloc[:, :2]
@@ -137,23 +187,29 @@ def _add_arrows(fig: go.Figure, col: int, pcr: PCAResult, n_arrows: int, lim: fl
         hoverinfo="text",
         text=[f"{_short_taxon(name)} (PC1 {row.iloc[0]:+.2f}, PC2 {row.iloc[1]:+.2f})"
               for name, row in top.iterrows()],
-        marker={"size": 7, "symbol": "x", "color": INK, "opacity": 0.6}), row=1, col=col)
-    for name, row in top.iterrows():
-        tip_x, tip_y = float(row.iloc[0]) * scale, float(row.iloc[1]) * scale
-        # tail at the DATA origin (axref/ayref make ax/ay data coords, not pixel offsets); the text is
-        # pushed 15% beyond the tip so neighbouring labels separate instead of stacking on the tips
-        fig.add_annotation(x=1.15 * tip_x, y=1.15 * tip_y, ax=0, ay=0, axref=xref, ayref=yref,
-                           xref=xref, yref=yref, showarrow=True, arrowhead=2, arrowcolor=INK,
-                           text=_short_taxon(name), font={"size": 9})
+        marker={"size": 7, "symbol": "x", "color": INK_COLOR, "opacity": 0.6}), row=1, col=col)
+    tips = [(float(row.iloc[0]) * scale, float(row.iloc[1]) * scale) for _, row in top.iterrows()]
+    labels = [_short_taxon(name) for name in top.index]
+    for (tip, label, pos) in zip(tips, labels, _label_positions(tips, [len(lab) for lab in labels], lim)):
+        # tail at the DATA origin (axref/ayref make ax/ay data coords, not pixel offsets); the text
+        # sits at its collision-free position past the tip, or is dropped to hover-only
+        if pos is None:
+            fig.add_annotation(x=1.15 * tip[0], y=1.15 * tip[1], ax=0, ay=0, axref=xref, ayref=yref,
+                               xref=xref, yref=yref, showarrow=True, arrowhead=2, arrowcolor=INK_COLOR,
+                               text="", font={"size": 9})
+        else:
+            fig.add_annotation(x=pos[0], y=pos[1], ax=0, ay=0, axref=xref, ayref=yref,
+                               xref=xref, yref=yref, showarrow=True, arrowhead=2, arrowcolor=INK_COLOR,
+                               text=label, font={"size": 9})
 
 
 def _elbow_figure(elbow: pd.DataFrame) -> go.Figure:
     """Inertia (left axis) and silhouette (right axis, undefined at k = 1) for each candidate k."""
     fig = go.Figure()
     fig.add_trace(go.Scatter(x=list(elbow.index), y=elbow["inertia"], mode="lines+markers", name="inertia",
-                             marker={"color": CYCLE[0]}))
+                             marker={"color": CLUSTER_PALETTE[0]}))
     fig.add_trace(go.Scatter(x=list(elbow.index), y=elbow["silhouette"], mode="lines+markers", name="silhouette",
-                             yaxis="y2", marker={"color": CYCLE[1]}))
+                             yaxis="y2", marker={"color": CLUSTER_PALETTE[1]}))
     fig.update_layout(xaxis={"title": "k", "dtick": 1}, yaxis={"title": "inertia"},
                       yaxis2={"overlaying": "y", "side": "right", "title": "silhouette (k ≥ 2)"},
                       height=380, legend={"orientation": "h"})
@@ -169,7 +225,8 @@ def _cluster_figure(scores: pd.DataFrame, clusters: pd.Series, k: int, lim: floa
         mask = values == name
         fig.add_trace(go.Scatter(x=scores.iloc[:, 0][mask], y=scores.iloc[:, 1][mask], mode="markers",
                                  name=label, legendgroup=label, showlegend=label in legend_names,
-                                 marker={"color": colour_of[label], "size": 8, "opacity": 0.85}))
+                                 marker={"color": colour_of[label], "size": 8, "opacity": 0.85,
+                                         "symbol": style.marker_for_color(colour_of[label])}))
     fig.update_layout(title=f"Case clusters on SHAP-PCA (k={k})",
                       xaxis={"title": "PC1", "range": [-lim, lim]},
                       yaxis={"title": "PC2", "range": [-lim, lim]}, height=460)
@@ -201,8 +258,8 @@ def _pca_pair_figure(apca: PCAResult, spca: PCAResult, plan: ColourPlan, n_arrow
 def _stability_text(stab: dict) -> str:
     """The bootstrap-stability sentence under a cluster summary."""
     return (f"**Bootstrap stability (adjusted Rand index over {stab['n_boot']} re-clusterings): "
-            f"mean {stab['mean_ari']:.2f}, min {stab['min_ari']:.2f} — 1 = the same clusters every time, "
-            f"0 = random**")
+            f"mean {style.fmt_dec2(stab['mean_ari'])}, min {style.fmt_dec2(stab['min_ari'])} — 1 = the same "
+            f"clusters every time, 0 = random**")
 
 
 cohorts = common.get_cohorts()
@@ -219,17 +276,26 @@ with st.spinner("Loading the held-out explanation run…"):
     local = common.run_local_cached(key=run["key"], **run["params"])
 result: LocalResult = local["result"]
 
-st.title("PCA: abundance vs SHAP")
-st.caption("Unscaled PCA as in the paper")
-st.caption("case-subject clustering on PC1/PC2; k=4 is the paper's default")
+st.title("Subgroups (SHAP-PCA)")
+st.caption("Unscaled PCA as in the paper; case-subject clustering on PC1/PC2; k=4 is the paper's default")
 st.caption(f"SHAP values are in **{result.output_space}** space (probability for RF / log-odds for the L1-logistic)")
 
 st.header("Model transfer diagnostics")
-st.caption("Held-out AUROC per fold, and the fraction predicted as case per cohort (threshold prob > 0.5)")
-st.dataframe(local["fold_metrics"], use_container_width=True)
-st.dataframe(local["cohort_metrics"], use_container_width=True)
-if local["transfer"]["warn"]:
+transfer = local["transfer"]
+m_pool, m_fold, m_conf = st.columns(3)
+m_pool.metric("Pooled held-out AUROC", style.fmt_dec2(transfer["pooled_auc"]))
+m_fold.metric("Weakest fold AUROC", style.fmt_dec2(transfer["min_fold_auc"]))
+conf = local["cluster_confounding"] if local["cluster_confounding"] is not None else {}
+if conf.get("cramers_v") is not None:
+    m_conf.metric("Cluster–cohort Cramér's V", style.fmt_dec2(conf["cramers_v"]))
+st.markdown(summaries.transfer_summary(transfer["pooled_auc"], transfer["min_fold_auc"], bool(transfer["warn"])))
+if transfer["warn"]:
+    # the original M7 warning stays visible; the plain-language verdict is the markdown above
     st.warning(local["transfer"]["message"] + " — the PCA maps below may separate cohorts, not disease subgroups.")
+with st.expander("Show per-fold and per-cohort tables"):
+    st.caption("Held-out AUROC per fold, and the fraction predicted as case per cohort (threshold prob > 0.5)")
+    st.dataframe(local["fold_metrics"], use_container_width=True)
+    st.dataframe(local["cohort_metrics"], use_container_width=True)
 
 per_cohort_mode = st.toggle("Per-cohort PCA & clustering", value=False, key="pca_per_cohort",
                             help="Run PCA and k-means within each cohort — pooled PCA of a non-transferring "
@@ -240,17 +306,18 @@ if per_cohort_mode:
     st.caption("Per-cohort mode recomputes the run; clusters are within-cohort by construction, so the "
                "cluster x cohort confounding check does not apply here.")
 elif local["cluster_confounding"] is not None:
-    conf = local["cluster_confounding"]
-    if conf["confounded"]:
+    if conf.get("confounded"):
         st.warning("Cluster membership is strongly associated with cohort — " + conf["reason"])
+        st.markdown(summaries.confounding_summary(float(conf["cramers_v"])))
         if (st.session_state.get("data_source") or {}).get("kind") == "demo":
             st.info("Expected on the demo data: the simulated cohorts have strong baseline differences, "
                     "so pooled SHAP-PCA separates cohorts — not a bug. Per-cohort mode shows subgroups "
                     "within each cohort.")
             st.button("Switch to per-cohort mode", key="demo_per_cohort",
                       on_click=lambda: st.session_state.update({"pca_per_cohort": True}))
-    st.dataframe(conf["crosstab"], use_container_width=True)
-    st.caption("cluster x cohort composition")
+    with st.expander("Show cluster × cohort composition"):
+        st.dataframe(conf["crosstab"], use_container_width=True)
+        st.caption("rows = cluster, columns = cohort")
 
 meta = pd.concat([c.meta for c in cohorts])
 meta_cols = sorted(set(meta.columns)) if not meta.empty else []
@@ -278,13 +345,15 @@ if per_cohort_mode:
             fig = _pca_pair_figure(c_apca, c_spca, plan, int(n_arrows), colour_by,
                                    [f"PCA of abundance (log10) — {name}", f"PCA of SHAP values — {name}"])
             st.plotly_chart(fig, use_container_width=True)
+            common.how_to_read("pca")
             st.plotly_chart(_elbow_figure(crun["elbow"]), use_container_width=True)
-            st.caption("pick k at the elbow of the inertia curve; silhouette near 1 = well-separated clusters")
+            common.how_to_read("elbow")
             k_used = int(rc_state["k"]) if fresh else int(run["params"]["k"])
             st.plotly_chart(_cluster_figure(c_spca.scores, clusters, k_used, lim_shap), use_container_width=True)
-            st.dataframe(shown["cluster_summary"])
+            common.how_to_read("clusters")
             st.markdown(_stability_text(shown["cluster_stability"]))
-            st.caption("Bootstrap re-clusterings check how reproducible the case subgroups are.")
+            with st.expander("Show cluster summary table"):
+                st.dataframe(shown["cluster_summary"], use_container_width=True)
     kk = st.slider("k (case clusters)", 2, 8, int(run["params"]["k"]), key="pca_k")
     if st.button("Re-cluster case subjects (all cohorts)", key="pca_cluster"):
         p = run["params"]
@@ -308,9 +377,11 @@ else:
     st.plotly_chart(_pca_pair_figure(apca, spca, plan, int(n_arrows), colour_by,
                                      ["PCA of abundance (log10)", "PCA of SHAP values"]),
                     use_container_width=True)
+    common.how_to_read("pca")
 
     st.header("Choosing k")
     st.plotly_chart(_elbow_figure(local["elbow"]), use_container_width=True)
+    common.how_to_read("elbow")
     st.caption("pick k at the elbow of the inertia curve; silhouette near 1 = well-separated clusters")
 
     st.header("Case subgroups")
@@ -332,6 +403,10 @@ else:
     if fresh:
         st.plotly_chart(_cluster_figure(spca.scores, rc_state["clusters"], int(rc_state["k"]), lim_shap),
                         use_container_width=True)
-        st.dataframe(rc_state["cluster_summary"])
+        common.how_to_read("clusters")
         st.markdown(_stability_text(rc_state["cluster_stability"]))
+        with st.expander("Show cluster summary table"):
+            st.dataframe(rc_state["cluster_summary"], use_container_width=True)
         st.caption("Bootstrap re-clusterings check how reproducible the case subgroups are.")
+
+nav.next_step_button(Path(__file__).name)
