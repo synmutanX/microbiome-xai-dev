@@ -38,9 +38,8 @@ def _sanitize(name: str) -> str:
     return re.sub(r"[^\w.\-]+", "_", name)
 
 
-def _load_cmd(choice: str, export_dir: str) -> None:
-    """Load cohorts from a local curatedMetagenomicData export directory."""
-    short = "CRC" if choice.startswith("CRC") else "IBD"
+def _load_cmd(short: str, export_dir: str) -> None:
+    """Load cohorts from a local curatedMetagenomicData export directory (short: "CRC" or "IBD")."""
     cfg_path = ROOT / "configs" / _CMD_CONFIGS[short]
     try:
         config = yaml.safe_load(cfg_path.read_text())
@@ -79,12 +78,13 @@ with public_tab:
             "Rscript scripts/export_curatedMetagenomicData.R data/cmd_ibd IBD",
             language="bash",
         )
-        choice = st.selectbox(t("data.cmd_dataset"), ["CRC (colorectal cancer)", "IBD (inflammatory bowel disease)"],
-                              key="cmd_choice",
-                              format_func=lambda v: t("data.cmd_crc") if v.startswith("CRC") else t("data.cmd_ibd"))
+        # translated options ARE the values (no format_func: it runs outside the script context in
+        # AppTest state replay, where t() would fall back to English and break the widget)
+        choice = st.selectbox(t("data.cmd_dataset"), [t("data.cmd_crc"), t("data.cmd_ibd")], key="cmd_choice")
+        short = "CRC" if choice == t("data.cmd_crc") else "IBD"
         export_dir = st.text_input(t("data.cmd_dir"), value="data/cmd_crc", key="cmd_dir")
         if st.button(t("data.cmd_load"), key="load_cmd"):
-            _load_cmd(choice, export_dir.strip())
+            _load_cmd(short, export_dir.strip())
 
 with upload_tab:
     st.markdown(t("data.upload_desc"))

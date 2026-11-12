@@ -112,15 +112,20 @@ def _colour_mode(colour_by: str, result: LocalResult, cohorts: list[Cohort], met
     return None, values, colour_of, set(values.unique())
 
 
-# Internal colour-mode values (compared in code) -> locale keys for their display labels.
+# Internal colour-mode values (compared in _colour_mode) -> locale keys. The selectbox shows the
+# translated labels as its values; _internal_colour maps a label back to the internal value (no
+# format_func: it runs outside the script context in AppTest state replay, where t() would fall
+# back to English and break the widget).
 _COLOUR_KEYS = {"true label": "pca.col_true", "predicted probability": "pca.col_prob",
                 "cohort": "pca.col_cohort", "cluster": "pca.col_cluster"}
 
 
-def _colour_label(value: str) -> str:
-    """Display label of a colour-mode value (metadata column names pass through untranslated)."""
-    key = _COLOUR_KEYS.get(value)
-    return t(key) if key else value
+def _internal_colour(display: str) -> str:
+    """The internal colour-mode value behind a translated option (metadata columns pass through)."""
+    for internal, key in _COLOUR_KEYS.items():
+        if t(key) == display:
+            return internal
+    return display
 
 
 def _add_points(fig: go.Figure, col: int, pcr: PCAResult, continuous: pd.Series | None,
@@ -264,7 +269,7 @@ def _pca_pair_figure(apca: PCAResult, spca: PCAResult, plan: ColourPlan, n_arrow
     fig.update_yaxes(title_text=f"PC2 ({spca.explained_variance_ratio[1]:.0%})", row=1, col=2)
     _add_arrows(fig, 1, apca, n_arrows, lim_abun)
     _add_arrows(fig, 2, spca, n_arrows, lim_shap)
-    fig.update_layout(height=470, legend={"title": {"text": _colour_label(colour_by)}})
+    fig.update_layout(height=470, legend={"title": {"text": colour_by}})
     return fig
 
 
@@ -329,9 +334,9 @@ elif local["cluster_confounding"] is not None:
 
 meta = pd.concat([c.meta for c in cohorts])
 meta_cols = sorted(set(meta.columns)) if not meta.empty else []
-options = ["true label", "predicted probability", "cohort", "cluster"] + meta_cols
+options = [t(key) for key in _COLOUR_KEYS.values()] + meta_cols
 if st.session_state.get("pca_colour") not in options:
-    st.session_state["pca_colour"] = "true label"  # a stale metadata column from other data
+    st.session_state["pca_colour"] = options[0]  # stale value (e.g. other language or other data)
 
 rc_state = st.session_state.get("reclustered")
 fresh = (rc_state is not None and rc_state["key"] == run["key"]
@@ -340,7 +345,7 @@ fresh = (rc_state is not None and rc_state["key"] == run["key"]
 if per_cohort_mode:
     runs: dict = local["per_cohort_runs"]
     names = sorted(runs)
-    colour_by = st.selectbox(t("pca.colour_by"), options, format_func=_colour_label, key="pca_colour")
+    colour_by = st.selectbox(t("pca.colour_by"), options, key="pca_colour")
     n_arrows = st.number_input(t("pca.arrows"), min_value=0, max_value=20, value=5, key="pca_arrows")
     for name, tab in zip(names, st.tabs(names)):
         with tab:
@@ -349,7 +354,8 @@ if per_cohort_mode:
             clusters = shown["clusters"]
             c_spca, c_apca = crun["shap_pca"], crun["abundance_pca"]
             lim_shap = _axis_limit(c_spca.scores)
-            plan = _colour_mode(colour_by, result, cohorts, meta, meta_cols, clusters, c_spca.scores.index)
+            plan = _colour_mode(_internal_colour(colour_by), result, cohorts, meta, meta_cols, clusters,
+                                c_spca.scores.index)
             fig = _pca_pair_figure(c_apca, c_spca, plan, int(n_arrows), colour_by,
                                    [t("pca.chart_abun_cohort", name=name), t("pca.chart_shap_cohort", name=name)])
             st.plotly_chart(fig, use_container_width=True)
@@ -378,10 +384,11 @@ else:
     spca, apca = local["shap_pca"], local["abundance_pca"]
     clusters = rc_state["clusters"] if fresh else local["clusters"]
     st.header(t("pca.pca_h"))
-    colour_by = st.selectbox(t("pca.colour_by"), options, format_func=_colour_label, key="pca_colour")
+    colour_by = st.selectbox(t("pca.colour_by"), options, key="pca_colour")
     n_arrows = st.number_input(t("pca.arrows"), min_value=0, max_value=20, value=5, key="pca_arrows")
     lim_shap = _axis_limit(spca.scores)
-    plan = _colour_mode(colour_by, result, cohorts, meta, meta_cols, clusters, spca.scores.index)
+    plan = _colour_mode(_internal_colour(colour_by), result, cohorts, meta, meta_cols, clusters,
+                        spca.scores.index)
     st.plotly_chart(_pca_pair_figure(apca, spca, plan, int(n_arrows), colour_by,
                                      [t("pca.chart_abun"), t("pca.chart_shap")]),
                     use_container_width=True)

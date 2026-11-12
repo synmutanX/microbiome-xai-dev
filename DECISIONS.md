@@ -164,3 +164,29 @@ Ambiguities resolved overnight, one line each: `- [M#] decision | alternatives c
   stable while the UI is fully translated.
 - [M11] result.output_space ("probability" / "log-odds") stays untranslated: it is a data-derived
   technical value from src/mbxai that the SPEC asks to state verbatim in tables, plots and the UI.
+- [M12] ja.yaml and id.yaml were machine-drafted by two parallel translation passes under a fixed
+  terminology contract (Latin terms, placeholder safety, model-not-causation wording) and are guarded
+  by scripts/verify_locale.py + the i18n tests | one translator file at a time | overnight,
+  unattended; the required "Machine-drafted translation. Needs review by a native speaker." header
+  marks both files, and MORNING_REPORT lists the judgment calls a native speaker must check.
+- [M12] GLOSSARY.md is GENERATED from the glossary.*.term keys of the three locale files (script in
+  the M12 commit) | hand-maintained table | the term table can never drift from the locale files.
+- [M12] Layout at 1280 px: every page in EN/JA/ID was checked in a real browser (scrollWidth ==
+  innerWidth, i.e. no horizontal overflow; no clipped widget labels). The Local page's control row
+  uses column widths [1, 1.9, 1.3] so the long "correctly predicted" checkbox label fits in
+  Indonesian | equal thirds | ID labels run ~20-30% longer than English.
+- [M12] The pooled "other N taxa" waterfall row is excluded from the plain-language local summary
+  (found during browser verification: "the taxa that pushed up most were other 322 taxa…") | leave
+  it in | it is a pooled remainder, not a taxon; the summary lists real taxa only.
+- [M12] ID decimal separators stay as points (0.65 not 0,65) and numbers stay verbatim | localize
+  decimals | the numbers are shared with the English data files and CLI outputs; mixed separators
+  would mislead. Flagged for review in MORNING_REPORT.
+- [M12] Headless-WebKit screenshots show ✅/⬜ as tofu squares: a missing emoji font in the test
+  browser, not an app defect (AppTest and real browsers render them). Noted for the morning report.
+- [M12] Correction of the M11 format_func pattern: the three semantic selectboxes (dataset, true
+  label/prediction filters, colour mode) now use the TRANSLATED labels as their option values and
+  map back to the internal English values with reverse lookups | keep internal values + format_func
+  display | AppTest serialises widget states outside the script-run context, where t() falls back
+  to English and the formatted value no longer matches the translated proto options (ValueError);
+  translated-values are also what the real frontend tracks. Stale stored values (language switch
+  mid-session, other data) reset to the first option via the existing guard.

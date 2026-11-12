@@ -43,8 +43,18 @@ def _filtered_ids(result: LocalResult, correct: pd.Series, picked_cohorts: list[
     return ids
 
 # Internal filter values (compared in _filtered_ids) -> locale keys for their display labels.
-_TRUE_KEYS = {"All": "loc.all", "cases": "loc.cases", "controls": "loc.controls"}
-_PRED_KEYS = {"All": "loc.all", "correct": "loc.correct", "incorrect": "loc.incorrect"}
+# Internal filter values (compared in _filtered_ids) -> locale keys; the selectboxes show the
+# translated labels as their values and _internal_choice maps a label back to the internal value.
+_TRUE_KEYS = {"all": "loc.all", "cases": "loc.cases", "controls": "loc.controls"}
+_PRED_KEYS = {"all": "loc.all", "correct": "loc.correct", "incorrect": "loc.incorrect"}
+
+
+def _internal_choice(display: str, keys: dict[str, str]) -> str:
+    """The internal filter value behind a translated selectbox label."""
+    for internal, key in keys.items():
+        if t(key) == display:
+            return internal
+    return display
 
 
 def _default_subject_index(ids: list[str], result: LocalResult, correct: pd.Series) -> int:
@@ -109,7 +119,8 @@ with c_k:
 with c_trees:
     trees = st.number_input(t("loc.trees"), min_value=50, max_value=1000, value=300, step=50,
                             key="loc_n_estimators", help=t("loc.trees_help"))
-c_splits, c_correct, c_explainer = st.columns(3)
+# the middle column is wider: the correctly-predicted checkbox label is long in ID/JA too
+c_splits, c_correct, c_explainer = st.columns([1, 1.9, 1.3])
 with c_splits:
     splits = st.number_input(t("loc.splits"), 2, 10, 5, key="loc_splits")
 with c_correct:
@@ -143,11 +154,10 @@ with c_coh:
     cohort_names = sorted({str(v) for v in result.cohort.unique()})
     picked = st.multiselect(t("loc.cohort"), options=cohort_names, default=cohort_names, key="loc_cohorts")
 with c_true:
-    true_sel = st.selectbox(t("loc.true_label"), ["All", "cases", "controls"], key="loc_true_label",
-                            format_func=lambda v: t(_TRUE_KEYS[v]))
-    pred_sel = st.selectbox(t("loc.pred"), ["All", "correct", "incorrect"], key="loc_pred",
-                            format_func=lambda v: t(_PRED_KEYS[v]))
-ids = _filtered_ids(result, correct, picked, true_sel, pred_sel)
+    true_sel = st.selectbox(t("loc.true_label"), [t(k) for k in _TRUE_KEYS.values()], key="loc_true_label")
+    pred_sel = st.selectbox(t("loc.pred"), [t(k) for k in _PRED_KEYS.values()], key="loc_pred")
+ids = _filtered_ids(result, correct, picked, _internal_choice(true_sel, _TRUE_KEYS),
+                    _internal_choice(pred_sel, _PRED_KEYS))
 if not ids:
     st.warning(t("loc.no_match"))
     st.stop()
@@ -160,8 +170,10 @@ top_n = st.number_input(t("loc.top_n"), min_value=5, max_value=30, value=10, key
 
 # plain-language summary first, then the numbers (SPEC_UI M10.5)
 wf = waterfall_frame(result, sid, top_n=int(top_n))
-up = wf[wf["shap"] > 0].sort_values("shap", ascending=False)["taxon"].head(3).tolist()
-down = wf[wf["shap"] < 0].sort_values("shap")["taxon"].head(3).tolist()
+# the pooled "other N taxa" row is not a real taxon — keep it out of the plain-language sentence
+named = wf[~wf["taxon"].str.match(r"other \d+ taxa$")]
+up = named[named["shap"] > 0].sort_values("shap", ascending=False)["taxon"].head(3).tolist()
+down = named[named["shap"] < 0].sort_values("shap")["taxon"].head(3).tolist()
 st.markdown(summaries.local_summary(sid, float(result.prob.loc[sid]), _case_label(cohorts, result, sid),
                                     up, down))
 
